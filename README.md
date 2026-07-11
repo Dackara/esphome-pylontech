@@ -9,7 +9,7 @@ ESPHome external component for monitoring Pylontech battery racks through the ba
 # Community & Support
 
 📺 **YouTube:** [https://youtube.com/@DackaraDemo](https://youtube.com/@DackaraDemo)  
-💬 **Discord:** [https://discord.gg/DAeEtv4e7k](https://discord.gg/DAeEtv4e7k)  
+💬 **Discord:** [https://discord.gg/Dackara_No_Kotae](https://discord.dackara.com)  
 ☕ **Buy Me a Coffee:** [https://github.com/sponsors/Dackara](https://github.com/sponsors/Dackara)
 
 ---

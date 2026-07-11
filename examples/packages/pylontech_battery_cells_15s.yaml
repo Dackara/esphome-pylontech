@@ -1,0 +1,20 @@
+sensor:
+  - platform: pylontech
+    pylontech_id: ${pylontech_id}
+    battery: ${battery}
+    cell_voltages:
+      - name: "${prefix} Cell 01 Voltage"
+      - name: "${prefix} Cell 02 Voltage"
+      - name: "${prefix} Cell 03 Voltage"
+      - name: "${prefix} Cell 04 Voltage"
+      - name: "${prefix} Cell 05 Voltage"
+      - name: "${prefix} Cell 06 Voltage"
+      - name: "${prefix} Cell 07 Voltage"
+      - name: "${prefix} Cell 08 Voltage"
+      - name: "${prefix} Cell 09 Voltage"
+      - name: "${prefix} Cell 10 Voltage"
+      - name: "${prefix} Cell 11 Voltage"
+      - name: "${prefix} Cell 12 Voltage"
+      - name: "${prefix} Cell 13 Voltage"
+      - name: "${prefix} Cell 14 Voltage"
+      - name: "${prefix} Cell 15 Voltage"

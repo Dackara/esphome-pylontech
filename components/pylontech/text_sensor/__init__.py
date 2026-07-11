@@ -53,6 +53,7 @@ CONF_LAST_ERROR = "last_error"
 CONF_CONFIGURED_ROLE = "configured_role"
 CONF_OBSERVED_ROLE = "observed_role"
 CONF_ROLE_VALIDATION = "role_validation"
+CONF_MEMORY_MODE = "memory_mode"
 
 TEXT_SENSORS = {
     CONF_BASE_STATE: "set_base_state_text_sensor",
@@ -96,6 +97,7 @@ SYSTEM_TEXT_SENSORS = {
     CONF_CONFIGURED_ROLE: "set_configured_role_text_sensor",
     CONF_OBSERVED_ROLE: "set_observed_role_text_sensor",
     CONF_ROLE_VALIDATION: "set_role_validation_text_sensor",
+    CONF_MEMORY_MODE: "set_memory_mode_text_sensor",
 }
 
 CELL_TEXT_SENSOR_LISTS = {

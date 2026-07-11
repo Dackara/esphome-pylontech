@@ -1,0 +1,103 @@
+# Example only. Adjust pins, names and IDs to your installation.
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/Dackara/esphome-pylontech
+    components: [pylontech]
+
+uart:
+  id: pylon_uart
+  tx_pin: GPIO17
+  rx_pin: GPIO18
+  baud_rate: 115200
+  rx_buffer_size: 8192
+
+pylontech:
+  id: pylon
+  uart_id: pylon_uart
+  role: master
+  enable_getpwr: true
+  publish_only_changes: true
+
+  enable_info: true
+  info_interval: 24h
+
+sensor:
+  - platform: pylontech
+    pylontech_id: pylon
+    system_voltage:
+      name: "Pylontech System Voltage"
+    system_current:
+      name: "Pylontech System Current"
+    system_power:
+      name: "Pylontech System Power"
+    system_soc:
+      name: "Pylontech System SOC"
+    system_soh:
+      name: "Pylontech System SOH"
+    system_remaining_energy:
+      name: "Pylontech Remaining Energy"
+    system_missing_energy:
+      name: "Pylontech Missing Energy"
+    system_discharge_time_seconds:
+      name: "Pylontech Discharge Time"
+    system_charge_time_seconds:
+      name: "Pylontech Charge Time"
+    system_cell_voltage_delta:
+      name: "Pylontech System Cell Voltage Delta"
+
+  - platform: pylontech
+    pylontech_id: pylon
+    battery: 1
+    voltage:
+      name: "Pylontech Battery 1 Voltage"
+    current:
+      name: "Pylontech Battery 1 Current"
+    power:
+      name: "Pylontech Battery 1 Power"
+    soc:
+      name: "Pylontech Battery 1 SOC"
+    temperature:
+      name: "Pylontech Battery 1 Temperature"
+    getpwr_remaining_capacity:
+      name: "Pylontech Battery 1 Remaining Capacity"
+    getpwr_cell_voltage_min:
+      name: "Pylontech Battery 1 Cell Min Voltage"
+    getpwr_cell_voltage_max:
+      name: "Pylontech Battery 1 Cell Max Voltage"
+    getpwr_cell_voltage_delta:
+      name: "Pylontech Battery 1 Cell Voltage Delta"
+
+binary_sensor:
+  - platform: pylontech
+    pylontech_id: pylon
+    protocol_online:
+      name: "Pylontech Protocol Online"
+    battery: 1
+    battery_online:
+      name: "Pylontech Battery 1 Online"
+
+text_sensor:
+  - platform: pylontech
+    pylontech_id: pylon
+    system_status:
+      name: "Pylontech System Status"
+    configured_role:
+      name: "Pylontech Configured Role"
+    observed_role:
+      name: "Pylontech Observed Role"
+    role_validation:
+      name: "Pylontech Role Validation"
+    memory_mode:
+      name: "Pylontech Memory Mode"
+
+  - platform: pylontech
+    pylontech_id: pylon
+    battery: 1
+    manufacturer:
+      name: "Pylontech Battery 1 Manufacturer"
+    device_name:
+      name: "Pylontech Battery 1 Device Name"
+    barcode:
+      name: "Pylontech Battery 1 Barcode"

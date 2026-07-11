@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
@@ -10,6 +10,8 @@
 #include "esphome/components/uart/uart.h"
 
 #include <string>
+#include <functional>
+#include <cmath>
 #include <vector>
 
 namespace esphome {
@@ -21,6 +23,7 @@ static const uint16_t PYLONTECH_MAX_INFO_RESPONSE_LENGTH = 1536;
 static const uint16_t PYLONTECH_TEXT_SENSOR_RESPONSE_LENGTH = 240;
 static const uint16_t PYLONTECH_RESPONSE_LOG_CHUNK_LENGTH = 180;
 static const uint16_t PYLONTECH_MAX_BYTES_PER_LOOP = 512;
+static const uint16_t PYLONTECH_DEFAULT_RX_STAGING_BUFFER_SIZE = 4096;
 static const uint8_t PYLONTECH_TEXT_SENSOR_MAX_LEN = 16;
 static const uint8_t PYLONTECH_MAX_CELLS = 16;
 static const uint8_t PYLONTECH_STAT_FIELD_COUNT = 52;
@@ -34,9 +37,12 @@ enum PylontechMemoryMode {
   PYLONTECH_MEMORY_INTERNAL = 0,
   PYLONTECH_MEMORY_AUTO,
   PYLONTECH_MEMORY_PSRAM,
+  PYLONTECH_MEMORY_PSRAM_AGGRESSIVE,
 };
 
 using PylontechBuffer = std::basic_string<char, std::char_traits<char>, RAMAllocator<char>>;
+using PylontechBufferQueue = std::vector<PylontechBuffer, RAMAllocator<PylontechBuffer>>;
+using PylontechByteBuffer = std::vector<uint8_t, RAMAllocator<uint8_t>>;
 
 struct PylontechPowerLine {
   int battery_address{0};
@@ -66,6 +72,10 @@ class PylontechBattery : public Component {
   void dump_config() override;
   uint8_t address() const { return this->address_; }
   void set_publish_only_changes(bool enable) { this->publish_only_changes_ = enable; }
+  void set_online_binary_sensor(binary_sensor::BinarySensor *sensor) { this->online_binary_sensor_ = sensor; }
+  void begin_presence_cycle() { this->seen_in_presence_cycle_ = false; }
+  void mark_seen();
+  void finish_presence_cycle();
   void publish_power_line(const PylontechPowerLine &line);
   void publish_voltage(float voltage) const;
   void publish_current(float current) const;
@@ -112,6 +122,11 @@ class PylontechBattery : public Component {
                               const std::string &base_state, const std::string &voltage_state,
                               const std::string &current_state, const std::string &temperature_state) const;
   void publish_getpwr_tail(int tail_1_value, int tail_2_value) const;
+  void publish_getpwr_cell_voltage_delta(float value) const;
+  void publish_getpwr_cell_extrema(float minimum, uint8_t minimum_cell, float maximum,
+                                   uint8_t maximum_cell) const;
+  void update_time_estimates() const;
+  void publish_bat_cell_current_delta(float value) const;
   void publish_stat_cycle_count(float value) const;
   void publish_stat_coulomb(float value) const;
   void publish_stat_field(uint8_t field, float value) const;
@@ -149,10 +164,27 @@ class PylontechBattery : public Component {
   void set_getpwr_voltage_sensor(sensor::Sensor *sensor) { this->getpwr_voltage_sensor_ = sensor; }
   void set_getpwr_current_sensor(sensor::Sensor *sensor) { this->getpwr_current_sensor_ = sensor; }
   void set_getpwr_temperature_sensor(sensor::Sensor *sensor) { this->getpwr_temperature_sensor_ = sensor; }
-  void set_getpwr_residual_capacity_sensor(sensor::Sensor *sensor) { this->getpwr_residual_capacity_sensor_ = sensor; }
-  void set_getpwr_residual_ma_sensor(sensor::Sensor *sensor) { this->getpwr_residual_ma_sensor_ = sensor; }
+  void set_getpwr_remaining_capacity_sensor(sensor::Sensor *sensor) { this->getpwr_remaining_capacity_sensor_ = sensor; }
   void set_getpwr_tail_1_sensor(sensor::Sensor *sensor) { this->getpwr_tail_1_sensor_ = sensor; }
   void set_getpwr_tail_2_sensor(sensor::Sensor *sensor) { this->getpwr_tail_2_sensor_ = sensor; }
+  void set_getpwr_cell_voltage_delta_sensor(sensor::Sensor *sensor) {
+    this->getpwr_cell_voltage_delta_sensor_ = sensor;
+  }
+  void set_getpwr_cell_voltage_min_sensor(sensor::Sensor *sensor) { this->getpwr_cell_voltage_min_sensor_ = sensor; }
+  void set_getpwr_cell_voltage_max_sensor(sensor::Sensor *sensor) { this->getpwr_cell_voltage_max_sensor_ = sensor; }
+  void set_getpwr_cell_voltage_min_index_sensor(sensor::Sensor *sensor) {
+    this->getpwr_cell_voltage_min_index_sensor_ = sensor;
+  }
+  void set_getpwr_cell_voltage_max_index_sensor(sensor::Sensor *sensor) {
+    this->getpwr_cell_voltage_max_index_sensor_ = sensor;
+  }
+  void set_power_sensor(sensor::Sensor *sensor) { this->power_sensor_ = sensor; }
+  void set_missing_capacity_sensor(sensor::Sensor *sensor) { this->missing_capacity_sensor_ = sensor; }
+  void set_remaining_energy_sensor(sensor::Sensor *sensor) { this->remaining_energy_sensor_ = sensor; }
+  void set_missing_energy_sensor(sensor::Sensor *sensor) { this->missing_energy_sensor_ = sensor; }
+  void set_charge_time_seconds_sensor(sensor::Sensor *sensor) { this->charge_time_seconds_sensor_ = sensor; }
+  void set_discharge_time_seconds_sensor(sensor::Sensor *sensor) { this->discharge_time_seconds_sensor_ = sensor; }
+  void set_bat_cell_current_delta_sensor(sensor::Sensor *sensor) { this->bat_cell_current_delta_sensor_ = sensor; }
   void set_stat_cycle_count_sensor(sensor::Sensor *sensor) { this->stat_cycle_count_sensor_ = sensor; }
   void set_stat_coulomb_sensor(sensor::Sensor *sensor) { this->stat_coulomb_sensor_ = sensor; }
   void set_stat_field_sensor(uint8_t field, sensor::Sensor *sensor) {
@@ -242,6 +274,9 @@ class PylontechBattery : public Component {
 
   uint8_t address_;
   bool publish_only_changes_{false};
+  bool seen_in_presence_cycle_{false};
+  uint8_t missed_presence_cycles_{0};
+  binary_sensor::BinarySensor *online_binary_sensor_{nullptr};
   sensor::Sensor *voltage_sensor_{nullptr};
   sensor::Sensor *current_sensor_{nullptr};
   sensor::Sensor *temperature_sensor_{nullptr};
@@ -263,10 +298,21 @@ class PylontechBattery : public Component {
   sensor::Sensor *getpwr_voltage_sensor_{nullptr};
   sensor::Sensor *getpwr_current_sensor_{nullptr};
   sensor::Sensor *getpwr_temperature_sensor_{nullptr};
-  sensor::Sensor *getpwr_residual_capacity_sensor_{nullptr};
-  sensor::Sensor *getpwr_residual_ma_sensor_{nullptr};
+  sensor::Sensor *getpwr_remaining_capacity_sensor_{nullptr};
   sensor::Sensor *getpwr_tail_1_sensor_{nullptr};
   sensor::Sensor *getpwr_tail_2_sensor_{nullptr};
+  sensor::Sensor *getpwr_cell_voltage_delta_sensor_{nullptr};
+  sensor::Sensor *getpwr_cell_voltage_min_sensor_{nullptr};
+  sensor::Sensor *getpwr_cell_voltage_max_sensor_{nullptr};
+  sensor::Sensor *getpwr_cell_voltage_min_index_sensor_{nullptr};
+  sensor::Sensor *getpwr_cell_voltage_max_index_sensor_{nullptr};
+  sensor::Sensor *power_sensor_{nullptr};
+  sensor::Sensor *missing_capacity_sensor_{nullptr};
+  sensor::Sensor *remaining_energy_sensor_{nullptr};
+  sensor::Sensor *missing_energy_sensor_{nullptr};
+  sensor::Sensor *charge_time_seconds_sensor_{nullptr};
+  sensor::Sensor *discharge_time_seconds_sensor_{nullptr};
+  sensor::Sensor *bat_cell_current_delta_sensor_{nullptr};
   sensor::Sensor *stat_cycle_count_sensor_{nullptr};
   sensor::Sensor *stat_coulomb_sensor_{nullptr};
   sensor::Sensor *stat_field_sensors_[PYLONTECH_STAT_FIELD_COUNT]{};
@@ -276,6 +322,11 @@ class PylontechBattery : public Component {
   sensor::Sensor *bat_cell_soc_sensors_[PYLONTECH_MAX_CELLS]{};
   sensor::Sensor *bat_cell_coulomb_sensors_[PYLONTECH_MAX_CELLS]{};
   sensor::Sensor *soh_cell_count_sensors_[PYLONTECH_MAX_CELLS]{};
+  mutable float latest_voltage_v_{NAN};
+  mutable float latest_current_a_{NAN};
+  mutable float latest_soc_percent_{NAN};
+  mutable float latest_total_coulomb_ah_{NAN};
+  mutable float latest_remaining_capacity_ah_{NAN};
 
   text_sensor::TextSensor *base_state_text_sensor_{nullptr};
   text_sensor::TextSensor *voltage_state_text_sensor_{nullptr};
@@ -342,8 +393,8 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   void set_login_debug_failure_threshold(uint8_t threshold) { this->login_debug_failure_threshold_ = threshold; }
   void set_login_debug_recovery_interval(uint32_t interval) { this->login_debug_recovery_interval_ = interval; }
   void set_enable_us2000b_initialization(bool enable) { this->enable_us2000b_initialization_ = enable; }
-  void set_stat_interval(uint32_t interval) { this->slow_interval_ = interval; }
   void set_slow_interval(uint32_t interval) { this->slow_interval_ = interval; }
+  void set_rx_staging_buffer_size(uint32_t size);
   void register_battery(PylontechBattery *battery);
   void set_force_slave_mode(bool force_slave);
   bool is_slave_mode() const { return this->role_ == PYLONTECH_ROLE_SLAVE; }
@@ -378,6 +429,41 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   void set_recommend_discharge_current_sensor(sensor::Sensor *sensor) {
     this->recommend_discharge_current_sensor_ = sensor;
   }
+  void set_system_power_sensor(sensor::Sensor *sensor) { this->system_power_sensor_ = sensor; }
+  void set_system_missing_capacity_sensor(sensor::Sensor *sensor) { this->system_missing_capacity_sensor_ = sensor; }
+  void set_system_remaining_energy_sensor(sensor::Sensor *sensor) { this->system_remaining_energy_sensor_ = sensor; }
+  void set_system_missing_energy_sensor(sensor::Sensor *sensor) { this->system_missing_energy_sensor_ = sensor; }
+  void set_system_charge_time_seconds_sensor(sensor::Sensor *sensor) { this->system_charge_time_seconds_sensor_ = sensor; }
+  void set_system_discharge_time_seconds_sensor(sensor::Sensor *sensor) { this->system_discharge_time_seconds_sensor_ = sensor; }
+  void set_pack_voltage_delta_sensor(sensor::Sensor *sensor) { this->pack_voltage_delta_sensor_ = sensor; }
+  void set_pack_current_delta_sensor(sensor::Sensor *sensor) { this->pack_current_delta_sensor_ = sensor; }
+  void set_pack_soc_delta_sensor(sensor::Sensor *sensor) { this->pack_soc_delta_sensor_ = sensor; }
+  void set_pack_voltage_min_battery_sensor(sensor::Sensor *sensor) { this->pack_voltage_min_battery_sensor_ = sensor; }
+  void set_pack_voltage_max_battery_sensor(sensor::Sensor *sensor) { this->pack_voltage_max_battery_sensor_ = sensor; }
+  void set_pack_current_min_battery_sensor(sensor::Sensor *sensor) { this->pack_current_min_battery_sensor_ = sensor; }
+  void set_pack_current_max_battery_sensor(sensor::Sensor *sensor) { this->pack_current_max_battery_sensor_ = sensor; }
+  void set_pack_soc_min_battery_sensor(sensor::Sensor *sensor) { this->pack_soc_min_battery_sensor_ = sensor; }
+  void set_pack_soc_max_battery_sensor(sensor::Sensor *sensor) { this->pack_soc_max_battery_sensor_ = sensor; }
+  void set_pack_temperature_min_sensor(sensor::Sensor *sensor) { this->pack_temperature_min_sensor_ = sensor; }
+  void set_pack_temperature_max_sensor(sensor::Sensor *sensor) { this->pack_temperature_max_sensor_ = sensor; }
+  void set_pack_temperature_average_sensor(sensor::Sensor *sensor) { this->pack_temperature_average_sensor_ = sensor; }
+  void set_pack_temperature_delta_sensor(sensor::Sensor *sensor) { this->pack_temperature_delta_sensor_ = sensor; }
+  void set_pack_temperature_min_battery_sensor(sensor::Sensor *sensor) { this->pack_temperature_min_battery_sensor_ = sensor; }
+  void set_pack_temperature_max_battery_sensor(sensor::Sensor *sensor) { this->pack_temperature_max_battery_sensor_ = sensor; }
+  void set_system_cell_voltage_min_sensor(sensor::Sensor *sensor) { this->system_cell_voltage_min_sensor_ = sensor; }
+  void set_system_cell_voltage_max_sensor(sensor::Sensor *sensor) { this->system_cell_voltage_max_sensor_ = sensor; }
+  void set_system_cell_voltage_delta_sensor(sensor::Sensor *sensor) { this->system_cell_voltage_delta_sensor_ = sensor; }
+  void set_system_cell_voltage_min_battery_sensor(sensor::Sensor *sensor) { this->system_cell_voltage_min_battery_sensor_ = sensor; }
+  void set_system_cell_voltage_max_battery_sensor(sensor::Sensor *sensor) { this->system_cell_voltage_max_battery_sensor_ = sensor; }
+  void set_system_cell_voltage_min_index_sensor(sensor::Sensor *sensor) { this->system_cell_voltage_min_index_sensor_ = sensor; }
+  void set_system_cell_voltage_max_index_sensor(sensor::Sensor *sensor) { this->system_cell_voltage_max_index_sensor_ = sensor; }
+  void set_system_cell_temperature_min_sensor(sensor::Sensor *sensor) { this->system_cell_temperature_min_sensor_ = sensor; }
+  void set_system_cell_temperature_max_sensor(sensor::Sensor *sensor) { this->system_cell_temperature_max_sensor_ = sensor; }
+  void set_system_cell_temperature_delta_sensor(sensor::Sensor *sensor) { this->system_cell_temperature_delta_sensor_ = sensor; }
+  void set_system_cell_temperature_min_battery_sensor(sensor::Sensor *sensor) { this->system_cell_temperature_min_battery_sensor_ = sensor; }
+  void set_system_cell_temperature_max_battery_sensor(sensor::Sensor *sensor) { this->system_cell_temperature_max_battery_sensor_ = sensor; }
+  void set_system_cell_temperature_min_index_sensor(sensor::Sensor *sensor) { this->system_cell_temperature_min_index_sensor_ = sensor; }
+  void set_system_cell_temperature_max_index_sensor(sensor::Sensor *sensor) { this->system_cell_temperature_max_index_sensor_ = sensor; }
   void set_system_status_text_sensor(text_sensor::TextSensor *sensor) { this->system_status_text_sensor_ = sensor; }
   void set_protocol_online_binary_sensor(binary_sensor::BinarySensor *sensor) {
     this->protocol_online_binary_sensor_ = sensor;
@@ -414,6 +500,36 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
     this->uart_queue_full_count_sensor_ = sensor;
     this->diagnostics_enabled_ = true;
   }
+  void set_rx_staging_buffer_used_sensor(sensor::Sensor *sensor) {
+    this->rx_staging_buffer_used_sensor_ = sensor;
+    this->diagnostics_enabled_ = true;
+  }
+  void set_rx_staging_buffer_high_watermark_sensor(sensor::Sensor *sensor) {
+    this->rx_staging_buffer_high_watermark_sensor_ = sensor;
+    this->diagnostics_enabled_ = true;
+  }
+  void set_rx_staging_buffer_overflow_count_sensor(sensor::Sensor *sensor) {
+    this->rx_staging_buffer_overflow_count_sensor_ = sensor;
+    this->diagnostics_enabled_ = true;
+  }
+  void set_buffer_internal_capacity_sensor(sensor::Sensor *sensor) {
+    this->buffer_internal_capacity_sensor_ = sensor;
+    this->diagnostics_enabled_ = true;
+  }
+  void set_buffer_psram_capacity_sensor(sensor::Sensor *sensor) {
+    this->buffer_psram_capacity_sensor_ = sensor;
+    this->diagnostics_enabled_ = true;
+  }
+  void set_buffer_total_capacity_sensor(sensor::Sensor *sensor) {
+    this->buffer_total_capacity_sensor_ = sensor;
+    this->diagnostics_enabled_ = true;
+  }
+  void set_tx_deferred_count_sensor(sensor::Sensor *sensor) {
+    this->tx_deferred_count_sensor_ = sensor;
+    this->diagnostics_enabled_ = true;
+  }
+  void set_memory_mode_text_sensor(text_sensor::TextSensor *sensor) { this->memory_mode_text_sensor_ = sensor; }
+  void set_command_gap(uint32_t gap) { this->command_gap_ms_ = gap; }
 
  protected:
   void publish_sensor_if_changed(sensor::Sensor *sensor, float value) const;
@@ -425,11 +541,26 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   void fail_diagnostic_command_(const char *error);
   void publish_diagnostic_label_(text_sensor::TextSensor *sensor, const char *command, uint8_t address) const;
   void update_uart_queue_diagnostics_();
+  void publish_rx_staging_used_();
+  void publish_memory_diagnostics_();
+  void publish_system_status_from_power_state_(const std::string &state);
+  bool push_rx_staging_byte_(uint8_t data);
+  bool peek_rx_staging_byte_(uint8_t *data) const;
+  bool pop_rx_staging_byte_(uint8_t *data);
+  bool line_queue_has_free_slot_() const;
+  bool finalize_current_line_();
+  uint16_t drain_rx_staging_();
+  void update_system_derived_();
+  void reserve_aggressive_buffers_();
+  const char *memory_mode_to_string_() const;
+  void reset_pwr_aggregates_();
+  void update_pwr_aggregates_(const PylontechPowerLine &line);
+  void publish_pwr_aggregates_();
   void publish_configured_role_();
   void observe_role_(PylontechRole role);
   bool looks_like_slave_power_line_(const std::string &line) const;
 
-  void process_line_(std::string &line);
+  void process_line_(const PylontechBuffer &line);
   void dispatch_line_(const std::string &line);
   bool parse_master_power_line_(const std::string &line, PylontechPowerLine *out);
   bool process_system_line_(const std::string &line);
@@ -458,6 +589,8 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
                                const std::string &base_state, const std::string &voltage_state,
                                const std::string &current_state, const std::string &temperature_state);
   void publish_getpwr_tail_(int tail_1_value, int tail_2_value);
+  void publish_getpwr_cell_voltage_delta_(float value);
+  void publish_bat_cell_current_delta_(float value);
   void publish_getpwr_cell_detail_(uint8_t cell, int voltage_mv, int temperature_mc,
                                    const std::string &voltage_state, const std::string &temperature_state);
   void publish_bat_cell_detail_(uint8_t cell, int voltage_mv, int current_ma, int temperature_mc, int soc_percent,
@@ -473,6 +606,8 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   void log_response_chunks_(const char *prefix, uint8_t address, const std::string &response) const;
   void start_response_capture_(const char *command);
   void clear_response_capture_(const char *reason);
+  void schedule_pwrsys_login_debug_recovery_(const char *reason);
+  void schedule_pwr_probe_after_pwrsys_failure_(const char *reason);
   void append_response_capture_line_(const std::string &line);
   void schedule_next_automatic_info_(uint32_t delay);
   void schedule_next_automatic_slow_(uint32_t delay);
@@ -499,6 +634,13 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   void process_pending_bat_request_();
   void process_pending_soh_request_();
   void process_pending_slow_request_();
+  void write_console_command_(const char *command);
+  void perform_write_console_command_(const std::string &command);
+  bool process_console_control_line_(const std::string &line);
+  bool expected_echo_rejected_(const std::string &line, std::string *rejected) const;
+  void defer_until_prompt_(std::function<void()> callback);
+  void run_prompt_callback_();
+  void start_timeout_cooldown_();
   bool has_battery_address_(uint8_t address) const;
   uint8_t next_battery_address_(uint8_t after) const;
   bool command_busy_() const;
@@ -523,6 +665,8 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   bool enable_bat_{false};
   bool enable_soh_{false};
   uint32_t slow_interval_{300000};
+  float time_estimation_min_current_a_{1.0f};
+  uint32_t time_estimation_smoothing_ms_{60000};
   uint32_t stat_busy_until_ms_{0};
   uint32_t bat_busy_until_ms_{0};
   uint32_t soh_busy_until_ms_{0};
@@ -537,10 +681,14 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   bool active_slow_sequence_{false};
   bool pending_pwr_after_pwrsys_{false};
   bool pending_getpwr_after_pwr_{false};
+  bool pending_pwrsys_retry_after_login_debug_{false};
   bool enable_login_debug_recovery_{false};
   bool enable_us2000b_initialization_{false};
   bool login_debug_active_{false};
   bool us2000b_initialization_active_{false};
+  bool waiting_for_prompt_{false};
+  bool command_echo_seen_{false};
+  bool command_at_seen_{false};
   bool pending_login_debug_{false};
   bool pending_us2000b_initialization_{false};
   bool login_debug_recovery_has_run_{false};
@@ -549,6 +697,10 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   uint32_t login_debug_recovery_interval_{86400000};
   uint32_t last_login_debug_recovery_ms_{0};
   uint32_t us2000b_original_baud_rate_{115200};
+  uint32_t command_cooldown_until_ms_{0};
+  uint32_t command_gap_ms_{250};
+  uint32_t command_gap_until_ms_{0};
+  uint32_t diagnostic_tx_deferred_count_{0};
   bool diagnostics_enabled_{false};
   bool uart_queue_full_latched_{false};
   const char *diagnostic_active_command_{nullptr};
@@ -558,6 +710,8 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   uint32_t diagnostic_uart_queue_full_count_{0};
   uint8_t diagnostic_consecutive_failures_{0};
   uint8_t diagnostic_uart_queue_high_watermark_{0};
+  uint32_t diagnostic_rx_staging_buffer_high_watermark_{0};
+  uint32_t diagnostic_rx_staging_buffer_overflow_count_{0};
   uint8_t active_info_address_{0};
   uint8_t next_info_address_{0};
   uint8_t active_getpwr_address_{0};
@@ -577,8 +731,46 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   uint8_t active_getpwr_cell_field_{0};
   int active_getpwr_cell_voltage_mv_{0};
   int active_getpwr_cell_temperature_mc_{0};
+  int active_getpwr_cell_voltage_min_mv_{0};
+  int active_getpwr_cell_voltage_max_mv_{0};
+  uint8_t active_getpwr_cell_voltage_count_{0};
+  uint8_t active_getpwr_cell_voltage_min_index_{0};
+  uint8_t active_getpwr_cell_voltage_max_index_{0};
+  bool system_getpwr_extrema_valid_{false};
+  int system_getpwr_cell_voltage_min_mv_{0};
+  int system_getpwr_cell_voltage_max_mv_{0};
+  int system_getpwr_cell_temperature_min_mc_{0};
+  int system_getpwr_cell_temperature_max_mc_{0};
+  uint8_t system_getpwr_voltage_min_battery_{0};
+  uint8_t system_getpwr_voltage_max_battery_{0};
+  uint8_t system_getpwr_voltage_min_cell_{0};
+  uint8_t system_getpwr_voltage_max_cell_{0};
+  uint8_t system_getpwr_temperature_min_battery_{0};
+  uint8_t system_getpwr_temperature_max_battery_{0};
+  uint8_t system_getpwr_temperature_min_cell_{0};
+  uint8_t system_getpwr_temperature_max_cell_{0};
+  bool system_getpwr_temperature_valid_{false};
+  uint8_t pwr_aggregate_count_{0};
+  int pwr_voltage_min_mv_{0}, pwr_voltage_max_mv_{0};
+  int pwr_current_min_ma_{0}, pwr_current_max_ma_{0};
+  int pwr_soc_min_{0}, pwr_soc_max_{0};
+  int pwr_temperature_min_mc_{0}, pwr_temperature_max_mc_{0};
+  int64_t pwr_temperature_sum_mc_{0};
+  uint8_t pwr_temperature_min_battery_{0}, pwr_temperature_max_battery_{0};
+  uint8_t pwr_voltage_min_battery_{0}, pwr_voltage_max_battery_{0};
+  uint8_t pwr_current_min_battery_{0}, pwr_current_max_battery_{0};
+  uint8_t pwr_soc_min_battery_{0}, pwr_soc_max_battery_{0};
+  float latest_system_voltage_v_{NAN};
+  float latest_system_current_a_{NAN};
+  float latest_system_rc_ah_{NAN};
+  float latest_system_fcc_ah_{NAN};
+  float filtered_system_current_a_{NAN};
+  uint32_t filtered_system_current_ms_{0};
   std::string active_getpwr_cell_voltage_state_;
   std::string active_getpwr_cell_temperature_state_;
+  int active_bat_cell_current_min_ma_{0};
+  int active_bat_cell_current_max_ma_{0};
+  uint8_t active_bat_cell_current_count_{0};
   PylontechBuffer info_response_buffer_;
   PylontechBuffer info_full_response_buffer_;
   bool info_response_truncated_{false};
@@ -591,9 +783,19 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   PylontechBuffer soh_response_buffer_;
   bool soh_response_truncated_{false};
   std::string response_capture_command_;
-  std::vector<PylontechBuffer> buffer_;
+  std::string expected_command_echo_;
+  std::string received_command_echo_;
+  std::string pending_tx_command_;
+  bool pending_tx_command_active_{false};
+  std::function<void()> pending_prompt_callback_;
+  PylontechBufferQueue buffer_;
   uint8_t buffer_index_write_{0};
   uint8_t buffer_index_read_{0};
+  PylontechByteBuffer rx_staging_buffer_;
+  uint32_t rx_staging_buffer_size_{PYLONTECH_DEFAULT_RX_STAGING_BUFFER_SIZE};
+  uint32_t rx_staging_read_{0};
+  uint32_t rx_staging_write_{0};
+  uint32_t rx_staging_count_{0};
   std::vector<PylontechBattery *> batteries_;
 
   sensor::Sensor *total_num_sensor_{nullptr};
@@ -615,6 +817,41 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   sensor::Sensor *recommend_discharge_voltage_sensor_{nullptr};
   sensor::Sensor *recommend_charge_current_sensor_{nullptr};
   sensor::Sensor *recommend_discharge_current_sensor_{nullptr};
+  sensor::Sensor *system_power_sensor_{nullptr};
+  sensor::Sensor *system_missing_capacity_sensor_{nullptr};
+  sensor::Sensor *system_remaining_energy_sensor_{nullptr};
+  sensor::Sensor *system_missing_energy_sensor_{nullptr};
+  sensor::Sensor *system_charge_time_seconds_sensor_{nullptr};
+  sensor::Sensor *system_discharge_time_seconds_sensor_{nullptr};
+  sensor::Sensor *pack_voltage_delta_sensor_{nullptr};
+  sensor::Sensor *pack_current_delta_sensor_{nullptr};
+  sensor::Sensor *pack_soc_delta_sensor_{nullptr};
+  sensor::Sensor *pack_voltage_min_battery_sensor_{nullptr};
+  sensor::Sensor *pack_voltage_max_battery_sensor_{nullptr};
+  sensor::Sensor *pack_current_min_battery_sensor_{nullptr};
+  sensor::Sensor *pack_current_max_battery_sensor_{nullptr};
+  sensor::Sensor *pack_soc_min_battery_sensor_{nullptr};
+  sensor::Sensor *pack_soc_max_battery_sensor_{nullptr};
+  sensor::Sensor *pack_temperature_min_sensor_{nullptr};
+  sensor::Sensor *pack_temperature_max_sensor_{nullptr};
+  sensor::Sensor *pack_temperature_average_sensor_{nullptr};
+  sensor::Sensor *pack_temperature_delta_sensor_{nullptr};
+  sensor::Sensor *pack_temperature_min_battery_sensor_{nullptr};
+  sensor::Sensor *pack_temperature_max_battery_sensor_{nullptr};
+  sensor::Sensor *system_cell_voltage_min_sensor_{nullptr};
+  sensor::Sensor *system_cell_voltage_max_sensor_{nullptr};
+  sensor::Sensor *system_cell_voltage_delta_sensor_{nullptr};
+  sensor::Sensor *system_cell_voltage_min_battery_sensor_{nullptr};
+  sensor::Sensor *system_cell_voltage_max_battery_sensor_{nullptr};
+  sensor::Sensor *system_cell_voltage_min_index_sensor_{nullptr};
+  sensor::Sensor *system_cell_voltage_max_index_sensor_{nullptr};
+  sensor::Sensor *system_cell_temperature_min_sensor_{nullptr};
+  sensor::Sensor *system_cell_temperature_max_sensor_{nullptr};
+  sensor::Sensor *system_cell_temperature_delta_sensor_{nullptr};
+  sensor::Sensor *system_cell_temperature_min_battery_sensor_{nullptr};
+  sensor::Sensor *system_cell_temperature_max_battery_sensor_{nullptr};
+  sensor::Sensor *system_cell_temperature_min_index_sensor_{nullptr};
+  sensor::Sensor *system_cell_temperature_max_index_sensor_{nullptr};
   text_sensor::TextSensor *system_status_text_sensor_{nullptr};
   binary_sensor::BinarySensor *protocol_online_binary_sensor_{nullptr};
   text_sensor::TextSensor *last_command_text_sensor_{nullptr};
@@ -627,6 +864,14 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   sensor::Sensor *timeout_count_sensor_{nullptr};
   sensor::Sensor *uart_queue_high_watermark_sensor_{nullptr};
   sensor::Sensor *uart_queue_full_count_sensor_{nullptr};
+  sensor::Sensor *rx_staging_buffer_used_sensor_{nullptr};
+  sensor::Sensor *rx_staging_buffer_high_watermark_sensor_{nullptr};
+  sensor::Sensor *rx_staging_buffer_overflow_count_sensor_{nullptr};
+  sensor::Sensor *buffer_internal_capacity_sensor_{nullptr};
+  sensor::Sensor *buffer_psram_capacity_sensor_{nullptr};
+  sensor::Sensor *buffer_total_capacity_sensor_{nullptr};
+  sensor::Sensor *tx_deferred_count_sensor_{nullptr};
+  text_sensor::TextSensor *memory_mode_text_sensor_{nullptr};
 };
 
 class PylontechForceSlaveSwitch : public switch_::Switch, public Component {
@@ -718,3 +963,6 @@ class PylontechUS2000BInitializationButton : public button::Button, public Compo
 
 }  // namespace pylontech
 }  // namespace esphome
+
+
+

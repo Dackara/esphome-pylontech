@@ -1,0 +1,58 @@
+sensor:
+  - platform: pylontech
+    pylontech_id: ${pylontech_id}
+    battery: ${battery}
+    voltage:
+      name: "${prefix} Voltage"
+    current:
+      name: "${prefix} Current"
+    power:
+      name: "${prefix} Power"
+    soc:
+      name: "${prefix} SOC"
+    temperature:
+      name: "${prefix} Temperature"
+    total_coulomb:
+      name: "${prefix} Total Capacity"
+    missing_capacity:
+      name: "${prefix} Missing Capacity"
+    remaining_energy:
+      name: "${prefix} Remaining Energy"
+    missing_energy:
+      name: "${prefix} Missing Energy"
+    discharge_time_seconds:
+      name: "${prefix} Discharge Time"
+    charge_time_seconds:
+      name: "${prefix} Charge Time"
+    getpwr_remaining_capacity:
+      name: "${prefix} Remaining Capacity"
+    getpwr_cell_voltage_min:
+      name: "${prefix} Cell Min Voltage"
+    getpwr_cell_voltage_max:
+      name: "${prefix} Cell Max Voltage"
+    getpwr_cell_voltage_delta:
+      name: "${prefix} Cell Voltage Delta"
+    getpwr_cell_voltage_min_index:
+      name: "${prefix} Cell Min Voltage Index"
+    getpwr_cell_voltage_max_index:
+      name: "${prefix} Cell Max Voltage Index"
+
+binary_sensor:
+  - platform: pylontech
+    pylontech_id: ${pylontech_id}
+    battery: ${battery}
+    battery_online:
+      name: "${prefix} Online"
+
+text_sensor:
+  - platform: pylontech
+    pylontech_id: ${pylontech_id}
+    battery: ${battery}
+    base_state:
+      name: "${prefix} Base State"
+    voltage_state:
+      name: "${prefix} Voltage State"
+    current_state:
+      name: "${prefix} Current State"
+    temperature_state:
+      name: "${prefix} Temperature State"

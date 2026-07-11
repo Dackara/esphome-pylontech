@@ -1,0 +1,42 @@
+# Example only. Adjust pins, names and IDs to your installation.
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/Dackara/esphome-pylontech
+    components: [pylontech]
+
+uart:
+  id: pylon_uart
+  tx_pin: GPIO17
+  rx_pin: GPIO18
+  baud_rate: 115200
+  rx_buffer_size: 8192
+
+pylontech:
+  id: pylon
+  uart_id: pylon_uart
+  role: master
+  enable_getpwr: true
+  publish_only_changes: true
+
+packages:
+  pylon_system: !include
+    file: packages/pylontech_system_recommended.yaml
+    vars:
+      pylontech_id: pylon
+      prefix: Pylontech
+
+  pylon_battery_1: !include
+    file: packages/pylontech_battery_recommended.yaml
+    vars:
+      pylontech_id: pylon
+      battery: "1"
+      prefix: Pylontech Battery 1
+
+  pylon_battery_2: !include
+    file: packages/pylontech_battery_recommended.yaml
+    vars:
+      pylontech_id: pylon
+      battery: "2"
+      prefix: Pylontech Battery 2

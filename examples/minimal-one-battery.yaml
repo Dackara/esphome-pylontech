@@ -1,0 +1,56 @@
+# Example only. Adjust pins, names and IDs to your installation.
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/Dackara/esphome-pylontech
+    components: [pylontech]
+
+uart:
+  id: pylon_uart
+  tx_pin: GPIO17
+  rx_pin: GPIO18
+  baud_rate: 115200
+  rx_buffer_size: 8192
+
+pylontech:
+  id: pylon
+  uart_id: pylon_uart
+  role: master
+  enable_getpwr: true
+  publish_only_changes: true
+
+
+sensor:
+  - platform: pylontech
+    pylontech_id: pylon
+    system_voltage:
+      name: "Pylontech System Voltage"
+    system_current:
+      name: "Pylontech System Current"
+    system_soc:
+      name: "Pylontech System SOC"
+    system_power:
+      name: "Pylontech System Power"
+    system_remaining_energy:
+      name: "Pylontech Remaining Energy"
+
+  - platform: pylontech
+    pylontech_id: pylon
+    battery: 1
+    voltage:
+      name: "Pylontech Battery 1 Voltage"
+    current:
+      name: "Pylontech Battery 1 Current"
+    soc:
+      name: "Pylontech Battery 1 SOC"
+    temperature:
+      name: "Pylontech Battery 1 Temperature"
+    getpwr_cell_voltage_delta:
+      name: "Pylontech Battery 1 Cell Voltage Delta"
+
+binary_sensor:
+  - platform: pylontech
+    pylontech_id: pylon
+    protocol_online:
+      name: "Pylontech Protocol Online"

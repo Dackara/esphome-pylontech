@@ -2,6 +2,7 @@ import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.components import uart
 from esphome.const import CONF_ID
+from esphome.core import CORE
 
 CODEOWNERS = ["@Dackara"]
 DEPENDENCIES = ["uart"]
@@ -16,7 +17,6 @@ CONF_ENABLE_INFO = "enable_info"
 CONF_INFO_STARTUP_DELAY = "info_startup_delay"
 CONF_ENABLE_GETPWR = "enable_getpwr"
 CONF_ENABLE_STAT = "enable_stat"
-CONF_STAT_INTERVAL = "stat_interval"
 CONF_ENABLE_BAT = "enable_bat"
 CONF_ENABLE_SOH = "enable_soh"
 CONF_SLOW_INTERVAL = "slow_interval"
@@ -26,6 +26,8 @@ CONF_LOGIN_DEBUG_FAILURE_THRESHOLD = "login_debug_failure_threshold"
 CONF_LOGIN_DEBUG_RECOVERY_INTERVAL = "login_debug_recovery_interval"
 CONF_ENABLE_US2000B_INITIALIZATION = "enable_us2000b_initialization"
 CONF_MEMORY_MODE = "memory_mode"
+CONF_RX_STAGING_BUFFER_SIZE = "rx_staging_buffer_size"
+CONF_COMMAND_GAP = "command_gap"
 
 pylontech_ns = cg.esphome_ns.namespace("pylontech")
 
@@ -45,12 +47,13 @@ MEMORY_MODES = {
     "internal": PylontechMemoryMode.PYLONTECH_MEMORY_INTERNAL,
     "auto": PylontechMemoryMode.PYLONTECH_MEMORY_AUTO,
     "psram": PylontechMemoryMode.PYLONTECH_MEMORY_PSRAM,
+    "psram_aggressive": PylontechMemoryMode.PYLONTECH_MEMORY_PSRAM_AGGRESSIVE,
 }
 
 
 def validate_memory_mode(value):
     value = cv.one_of(*MEMORY_MODES, lower=True)(value)
-    if value == "psram":
+    if value in ("psram", "psram_aggressive"):
         return cv.requires_component("psram")(value)
     return value
 
@@ -66,18 +69,16 @@ PYLONTECH_COMPONENT_SCHEMA = PYLONTECH_PARENT_SCHEMA.extend(
     }
 )
 
-_BATTERY_INSTANCES = {}
-
-
 async def get_or_create_battery(config):
+    instances = CORE.data.setdefault("pylontech_battery_instances", {})
     key = (str(config[CONF_PYLONTECH_ID]), config[CONF_BATTERY])
-    battery = _BATTERY_INSTANCES.get(key)
+    battery = instances.get(key)
     if battery is not None:
         return battery
 
     parent = await cg.get_variable(config[CONF_PYLONTECH_ID])
     battery = cg.new_Pvariable(config[CONF_ID], config[CONF_BATTERY])
-    _BATTERY_INSTANCES[key] = battery
+    instances[key] = battery
     await cg.register_component(battery, config)
     cg.add(parent.register_battery(battery))
     return battery
@@ -100,9 +101,9 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_LOGIN_DEBUG_RECOVERY_INTERVAL, default="24h"): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_ENABLE_US2000B_INITIALIZATION, default=False): cv.boolean,
             cv.Optional(CONF_MEMORY_MODE, default="internal"): validate_memory_mode,
-            cv.Optional(CONF_SLOW_INTERVAL): cv.positive_time_period_milliseconds,
-            # Deprecated: use slow_interval now that the slow loop hosts more than stat.
-            cv.Optional(CONF_STAT_INTERVAL, default="300s"): cv.positive_time_period_milliseconds,
+            cv.Optional(CONF_RX_STAGING_BUFFER_SIZE, default=4096): cv.int_range(min=512, max=65535),
+            cv.Optional(CONF_COMMAND_GAP, default="250ms"): cv.positive_time_period_milliseconds,
+            cv.Optional(CONF_SLOW_INTERVAL, default="300s"): cv.positive_time_period_milliseconds,
         }
     )
     .extend(cv.polling_component_schema("5s"))
@@ -128,4 +129,6 @@ async def to_code(config):
     cg.add(var.set_login_debug_failure_threshold(config[CONF_LOGIN_DEBUG_FAILURE_THRESHOLD]))
     cg.add(var.set_login_debug_recovery_interval(config[CONF_LOGIN_DEBUG_RECOVERY_INTERVAL]))
     cg.add(var.set_enable_us2000b_initialization(config[CONF_ENABLE_US2000B_INITIALIZATION]))
-    cg.add(var.set_slow_interval(config.get(CONF_SLOW_INTERVAL, config[CONF_STAT_INTERVAL])))
+    cg.add(var.set_rx_staging_buffer_size(config[CONF_RX_STAGING_BUFFER_SIZE]))
+    cg.add(var.set_command_gap(config[CONF_COMMAND_GAP]))
+    cg.add(var.set_slow_interval(config[CONF_SLOW_INTERVAL]))

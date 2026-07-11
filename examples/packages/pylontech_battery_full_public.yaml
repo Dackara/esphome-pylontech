@@ -1,0 +1,411 @@
+# Complete public per-battery entity package using canonical keys.
+# Enable GETPWR, INFO, STAT, BAT and SOH in the parent when these data families are required.
+
+sensor:
+  - platform: pylontech
+    pylontech_id: ${pylontech_id}
+    battery: ${battery}
+    voltage:
+      name: ${prefix} Voltage
+    current:
+      name: ${prefix} Current
+    power:
+      name: ${prefix} Power
+    temperature:
+      name: ${prefix} Temperature
+    temperature_low:
+      name: ${prefix} Temperature Low
+    temperature_high:
+      name: ${prefix} Temperature High
+    cell_voltage_low:
+      name: ${prefix} Cell Voltage Low
+    cell_voltage_high:
+      name: ${prefix} Cell Voltage High
+    soc:
+      name: ${prefix} SOC
+    total_coulomb:
+      name: ${prefix} Total Coulomb
+    missing_capacity:
+      name: ${prefix} Missing Capacity
+    remaining_energy:
+      name: ${prefix} Remaining Energy
+    missing_energy:
+      name: ${prefix} Missing Energy
+    charge_time_seconds:
+      name: ${prefix} Charge Time Seconds
+    discharge_time_seconds:
+      name: ${prefix} Discharge Time Seconds
+    max_voltage:
+      name: ${prefix} Max Voltage
+    charge_times:
+      name: ${prefix} Charge Times
+    discharge_sec:
+      name: ${prefix} Discharge Sec
+    charge_sec:
+      name: ${prefix} Charge Sec
+    mos_temperature:
+      name: ${prefix} MOS Temperature
+    device_address:
+      name: ${prefix} Device Address
+    cell_number:
+      name: ${prefix} Cell Number
+    max_charge_current:
+      name: ${prefix} Max Charge Current
+    max_discharge_current:
+      name: ${prefix} Max Discharge Current
+    getpwr_voltage:
+      name: ${prefix} Getpwr Voltage
+    getpwr_current:
+      name: ${prefix} Getpwr Current
+    getpwr_temperature:
+      name: ${prefix} Getpwr Temperature
+    getpwr_remaining_capacity:
+      name: ${prefix} Getpwr Remaining Capacity
+    getpwr_tail_1:
+      name: ${prefix} GETPWR Tail 1
+    getpwr_tail_2:
+      name: ${prefix} GETPWR Tail 2
+    getpwr_cell_voltage_min:
+      name: ${prefix} Getpwr Cell Voltage Min
+    getpwr_cell_voltage_max:
+      name: ${prefix} Getpwr Cell Voltage Max
+    getpwr_cell_voltage_delta:
+      name: ${prefix} Getpwr Cell Voltage Delta
+    getpwr_cell_voltage_min_index:
+      name: ${prefix} Getpwr Cell Voltage Min Index
+    getpwr_cell_voltage_max_index:
+      name: ${prefix} Getpwr Cell Voltage Max Index
+    bat_cell_current_delta:
+      name: ${prefix} BAT Cell Current Delta
+    stat_cycle_count:
+      name: ${prefix} STAT Cycle Count
+    stat_coulomb:
+      name: ${prefix} STAT Coulomb
+    stat_device_address:
+      name: ${prefix} STAT Device Address
+    stat_data_items:
+      name: ${prefix} STAT Data Items
+    stat_hisdata_items:
+      name: ${prefix} STAT Hisdata Items
+    stat_miscdata_items:
+      name: ${prefix} STAT Miscdata Items
+    stat_charge_count:
+      name: ${prefix} STAT Charge Count
+    stat_discharge_count:
+      name: ${prefix} STAT Discharge Count
+    stat_charge_times:
+      name: ${prefix} STAT Charge Times
+    stat_status_count:
+      name: ${prefix} STAT Status Count
+    stat_idle_times:
+      name: ${prefix} STAT Idle Times
+    stat_coc_times:
+      name: ${prefix} STAT Coc Times
+    stat_coc2_times:
+      name: ${prefix} STAT Coc2 Times
+    stat_doc_times:
+      name: ${prefix} STAT Doc Times
+    stat_doc2_times:
+      name: ${prefix} STAT Doc2 Times
+    stat_coca_times:
+      name: ${prefix} STAT Coca Times
+    stat_doca_times:
+      name: ${prefix} STAT Doca Times
+    stat_sc_times:
+      name: ${prefix} STAT Sc Times
+    stat_bat_ov_times:
+      name: ${prefix} STAT BAT Ov Times
+    stat_bat_hv_times:
+      name: ${prefix} STAT BAT Hv Times
+    stat_bat_lv_times:
+      name: ${prefix} STAT BAT Lv Times
+    stat_bat_uv_times:
+      name: ${prefix} STAT BAT Uv Times
+    stat_bat_slp_times:
+      name: ${prefix} STAT BAT Slp Times
+    stat_pwr_ov_times:
+      name: ${prefix} STAT PWR Ov Times
+    stat_pwr_hv_times:
+      name: ${prefix} STAT PWR Hv Times
+    stat_pwr_lv_times:
+      name: ${prefix} STAT PWR Lv Times
+    stat_pwr_uv_times:
+      name: ${prefix} STAT PWR Uv Times
+    stat_pwr_slp_times:
+      name: ${prefix} STAT PWR Slp Times
+    stat_cot_times:
+      name: ${prefix} STAT Cot Times
+    stat_cut_times:
+      name: ${prefix} STAT Cut Times
+    stat_dot_times:
+      name: ${prefix} STAT Dot Times
+    stat_dut_times:
+      name: ${prefix} STAT Dut Times
+    stat_cht_times:
+      name: ${prefix} STAT Cht Times
+    stat_clt_times:
+      name: ${prefix} STAT Clt Times
+    stat_dht_times:
+      name: ${prefix} STAT Dht Times
+    stat_dlt_times:
+      name: ${prefix} STAT Dlt Times
+    stat_shut_times:
+      name: ${prefix} STAT Shut Times
+    stat_reset_times:
+      name: ${prefix} STAT Reset Times
+    stat_rv_times:
+      name: ${prefix} STAT Rv Times
+    stat_input_ov_times:
+      name: ${prefix} STAT Input Ov Times
+    stat_soh_times:
+      name: ${prefix} STAT SOH Times
+    stat_bmicerr_times:
+      name: ${prefix} STAT Bmicerr Times
+    stat_cycle_times:
+      name: ${prefix} STAT Cycle Times
+    stat_soh:
+      name: ${prefix} STAT SOH
+    stat_pwr_percent:
+      name: ${prefix} STAT PWR Percent
+    stat_pwr_coulomb:
+      name: ${prefix} STAT PWR Coulomb
+    stat_dsg_cap:
+      name: ${prefix} STAT Dsg Cap
+    stat_ht_half_c_count:
+      name: ${prefix} STAT Ht Half C Count
+    stat_lt_half_c_count:
+      name: ${prefix} STAT Lt Half C Count
+    stat_ht_count:
+      name: ${prefix} STAT Ht Count
+    stat_lt_count:
+      name: ${prefix} STAT Lt Count
+    stat_lv_count:
+      name: ${prefix} STAT Lv Count
+    stat_lifewarn_times:
+      name: ${prefix} STAT Lifewarn Times
+    stat_lifealarm_times:
+      name: ${prefix} STAT Lifealarm Times
+    cell_voltages:
+      - name: ${prefix} Cell 01 Voltage
+      - name: ${prefix} Cell 02 Voltage
+      - name: ${prefix} Cell 03 Voltage
+      - name: ${prefix} Cell 04 Voltage
+      - name: ${prefix} Cell 05 Voltage
+      - name: ${prefix} Cell 06 Voltage
+      - name: ${prefix} Cell 07 Voltage
+      - name: ${prefix} Cell 08 Voltage
+      - name: ${prefix} Cell 09 Voltage
+      - name: ${prefix} Cell 10 Voltage
+      - name: ${prefix} Cell 11 Voltage
+      - name: ${prefix} Cell 12 Voltage
+      - name: ${prefix} Cell 13 Voltage
+      - name: ${prefix} Cell 14 Voltage
+      - name: ${prefix} Cell 15 Voltage
+    cell_temperatures:
+      - name: ${prefix} Cell 01 Temperature
+      - name: ${prefix} Cell 02 Temperature
+      - name: ${prefix} Cell 03 Temperature
+      - name: ${prefix} Cell 04 Temperature
+      - name: ${prefix} Cell 05 Temperature
+      - name: ${prefix} Cell 06 Temperature
+      - name: ${prefix} Cell 07 Temperature
+      - name: ${prefix} Cell 08 Temperature
+      - name: ${prefix} Cell 09 Temperature
+      - name: ${prefix} Cell 10 Temperature
+      - name: ${prefix} Cell 11 Temperature
+      - name: ${prefix} Cell 12 Temperature
+      - name: ${prefix} Cell 13 Temperature
+      - name: ${prefix} Cell 14 Temperature
+      - name: ${prefix} Cell 15 Temperature
+    bat_cell_currents:
+      - name: ${prefix} BAT Cell 01 Current
+      - name: ${prefix} BAT Cell 02 Current
+      - name: ${prefix} BAT Cell 03 Current
+      - name: ${prefix} BAT Cell 04 Current
+      - name: ${prefix} BAT Cell 05 Current
+      - name: ${prefix} BAT Cell 06 Current
+      - name: ${prefix} BAT Cell 07 Current
+      - name: ${prefix} BAT Cell 08 Current
+      - name: ${prefix} BAT Cell 09 Current
+      - name: ${prefix} BAT Cell 10 Current
+      - name: ${prefix} BAT Cell 11 Current
+      - name: ${prefix} BAT Cell 12 Current
+      - name: ${prefix} BAT Cell 13 Current
+      - name: ${prefix} BAT Cell 14 Current
+      - name: ${prefix} BAT Cell 15 Current
+    bat_cell_socs:
+      - name: ${prefix} BAT Cell 01 SOC
+      - name: ${prefix} BAT Cell 02 SOC
+      - name: ${prefix} BAT Cell 03 SOC
+      - name: ${prefix} BAT Cell 04 SOC
+      - name: ${prefix} BAT Cell 05 SOC
+      - name: ${prefix} BAT Cell 06 SOC
+      - name: ${prefix} BAT Cell 07 SOC
+      - name: ${prefix} BAT Cell 08 SOC
+      - name: ${prefix} BAT Cell 09 SOC
+      - name: ${prefix} BAT Cell 10 SOC
+      - name: ${prefix} BAT Cell 11 SOC
+      - name: ${prefix} BAT Cell 12 SOC
+      - name: ${prefix} BAT Cell 13 SOC
+      - name: ${prefix} BAT Cell 14 SOC
+      - name: ${prefix} BAT Cell 15 SOC
+    bat_cell_coulombs:
+      - name: ${prefix} BAT Cell 01 Coulomb
+      - name: ${prefix} BAT Cell 02 Coulomb
+      - name: ${prefix} BAT Cell 03 Coulomb
+      - name: ${prefix} BAT Cell 04 Coulomb
+      - name: ${prefix} BAT Cell 05 Coulomb
+      - name: ${prefix} BAT Cell 06 Coulomb
+      - name: ${prefix} BAT Cell 07 Coulomb
+      - name: ${prefix} BAT Cell 08 Coulomb
+      - name: ${prefix} BAT Cell 09 Coulomb
+      - name: ${prefix} BAT Cell 10 Coulomb
+      - name: ${prefix} BAT Cell 11 Coulomb
+      - name: ${prefix} BAT Cell 12 Coulomb
+      - name: ${prefix} BAT Cell 13 Coulomb
+      - name: ${prefix} BAT Cell 14 Coulomb
+      - name: ${prefix} BAT Cell 15 Coulomb
+    soh_cell_counts:
+      - name: ${prefix} SOH Cell 01 Count
+      - name: ${prefix} SOH Cell 02 Count
+      - name: ${prefix} SOH Cell 03 Count
+      - name: ${prefix} SOH Cell 04 Count
+      - name: ${prefix} SOH Cell 05 Count
+      - name: ${prefix} SOH Cell 06 Count
+      - name: ${prefix} SOH Cell 07 Count
+      - name: ${prefix} SOH Cell 08 Count
+      - name: ${prefix} SOH Cell 09 Count
+      - name: ${prefix} SOH Cell 10 Count
+      - name: ${prefix} SOH Cell 11 Count
+      - name: ${prefix} SOH Cell 12 Count
+      - name: ${prefix} SOH Cell 13 Count
+      - name: ${prefix} SOH Cell 14 Count
+      - name: ${prefix} SOH Cell 15 Count
+binary_sensor:
+  - platform: pylontech
+    pylontech_id: ${pylontech_id}
+    battery: ${battery}
+    battery_online:
+      name: ${prefix} Online
+text_sensor:
+  - platform: pylontech
+    pylontech_id: ${pylontech_id}
+    battery: ${battery}
+    base_state:
+      name: ${prefix} Base State
+    voltage_state:
+      name: ${prefix} Voltage State
+    current_state:
+      name: ${prefix} Current State
+    temperature_state:
+      name: ${prefix} Temperature State
+    coulomb_state:
+      name: ${prefix} Coulomb State
+    soh_state:
+      name: ${prefix} SOH State
+    heater_state:
+      name: ${prefix} Heater State
+    protect_ena:
+      name: ${prefix} Protect Ena
+    bat_events:
+      name: ${prefix} BAT Events
+    power_events:
+      name: ${prefix} Power Events
+    system_fault:
+      name: ${prefix} System Fault
+    manufacturer:
+      name: ${prefix} Manufacturer
+    device_name:
+      name: ${prefix} Device Name
+    board:
+      name: ${prefix} Board
+    board_version:
+      name: ${prefix} Board Version
+    main_soft_version:
+      name: ${prefix} Main Soft Version
+    soft_version:
+      name: ${prefix} Soft Version
+    boot_version:
+      name: ${prefix} Boot Version
+    comm_version:
+      name: ${prefix} Comm Version
+    release_date:
+      name: ${prefix} Release Date
+    barcode:
+      name: ${prefix} Barcode
+    specification:
+      name: ${prefix} Specification
+    epon_port_rate:
+      name: ${prefix} Epon Port Rate
+    console_port_rate:
+      name: ${prefix} Console Port Rate
+    battery_voltage_state:
+      name: ${prefix} Battery Voltage State
+    battery_temperature_state:
+      name: ${prefix} Battery Temperature State
+    mos_state:
+      name: ${prefix} MOS State
+    cell_voltage_states:
+      - name: ${prefix} Cell Voltage State 01
+      - name: ${prefix} Cell Voltage State 02
+      - name: ${prefix} Cell Voltage State 03
+      - name: ${prefix} Cell Voltage State 04
+      - name: ${prefix} Cell Voltage State 05
+      - name: ${prefix} Cell Voltage State 06
+      - name: ${prefix} Cell Voltage State 07
+      - name: ${prefix} Cell Voltage State 08
+      - name: ${prefix} Cell Voltage State 09
+      - name: ${prefix} Cell Voltage State 10
+      - name: ${prefix} Cell Voltage State 11
+      - name: ${prefix} Cell Voltage State 12
+      - name: ${prefix} Cell Voltage State 13
+      - name: ${prefix} Cell Voltage State 14
+      - name: ${prefix} Cell Voltage State 15
+    cell_temperature_states:
+      - name: ${prefix} Cell Temperature State 01
+      - name: ${prefix} Cell Temperature State 02
+      - name: ${prefix} Cell Temperature State 03
+      - name: ${prefix} Cell Temperature State 04
+      - name: ${prefix} Cell Temperature State 05
+      - name: ${prefix} Cell Temperature State 06
+      - name: ${prefix} Cell Temperature State 07
+      - name: ${prefix} Cell Temperature State 08
+      - name: ${prefix} Cell Temperature State 09
+      - name: ${prefix} Cell Temperature State 10
+      - name: ${prefix} Cell Temperature State 11
+      - name: ${prefix} Cell Temperature State 12
+      - name: ${prefix} Cell Temperature State 13
+      - name: ${prefix} Cell Temperature State 14
+      - name: ${prefix} Cell Temperature State 15
+    bat_cell_balance_states:
+      - name: ${prefix} BAT Cell Balance State 01
+      - name: ${prefix} BAT Cell Balance State 02
+      - name: ${prefix} BAT Cell Balance State 03
+      - name: ${prefix} BAT Cell Balance State 04
+      - name: ${prefix} BAT Cell Balance State 05
+      - name: ${prefix} BAT Cell Balance State 06
+      - name: ${prefix} BAT Cell Balance State 07
+      - name: ${prefix} BAT Cell Balance State 08
+      - name: ${prefix} BAT Cell Balance State 09
+      - name: ${prefix} BAT Cell Balance State 10
+      - name: ${prefix} BAT Cell Balance State 11
+      - name: ${prefix} BAT Cell Balance State 12
+      - name: ${prefix} BAT Cell Balance State 13
+      - name: ${prefix} BAT Cell Balance State 14
+      - name: ${prefix} BAT Cell Balance State 15
+    soh_cell_statuses:
+      - name: ${prefix} SOH Cell Status 01
+      - name: ${prefix} SOH Cell Status 02
+      - name: ${prefix} SOH Cell Status 03
+      - name: ${prefix} SOH Cell Status 04
+      - name: ${prefix} SOH Cell Status 05
+      - name: ${prefix} SOH Cell Status 06
+      - name: ${prefix} SOH Cell Status 07
+      - name: ${prefix} SOH Cell Status 08
+      - name: ${prefix} SOH Cell Status 09
+      - name: ${prefix} SOH Cell Status 10
+      - name: ${prefix} SOH Cell Status 11
+      - name: ${prefix} SOH Cell Status 12
+      - name: ${prefix} SOH Cell Status 13
+      - name: ${prefix} SOH Cell Status 14
+      - name: ${prefix} SOH Cell Status 15

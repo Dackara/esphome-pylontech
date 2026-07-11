@@ -1,0 +1,47 @@
+sensor:
+  - platform: pylontech
+    pylontech_id: ${pylontech_id}
+    system_voltage:
+      name: "${prefix} System Voltage"
+    system_current:
+      name: "${prefix} System Current"
+    system_power:
+      name: "${prefix} System Power"
+    system_soc:
+      name: "${prefix} System SOC"
+    system_soh:
+      name: "${prefix} System SOH"
+    system_remaining_energy:
+      name: "${prefix} Remaining Energy"
+    system_missing_energy:
+      name: "${prefix} Missing Energy"
+    system_discharge_time_seconds:
+      name: "${prefix} Discharge Time"
+    system_charge_time_seconds:
+      name: "${prefix} Charge Time"
+    pack_voltage_delta:
+      name: "${prefix} Pack Voltage Delta"
+    pack_soc_delta:
+      name: "${prefix} Pack SOC Delta"
+    system_cell_voltage_delta:
+      name: "${prefix} System Cell Voltage Delta"
+
+binary_sensor:
+  - platform: pylontech
+    pylontech_id: ${pylontech_id}
+    protocol_online:
+      name: "${prefix} Protocol Online"
+
+text_sensor:
+  - platform: pylontech
+    pylontech_id: ${pylontech_id}
+    system_status:
+      name: "${prefix} System Status"
+    configured_role:
+      name: "${prefix} Configured Role"
+    observed_role:
+      name: "${prefix} Observed Role"
+    role_validation:
+      name: "${prefix} Role Validation"
+    memory_mode:
+      name: "${prefix} Memory Mode"

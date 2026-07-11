@@ -1,0 +1,17 @@
+sensor:
+  - platform: pylontech
+    pylontech_id: ${pylontech_id}
+    system_voltage:
+      name: "${prefix} System Voltage"
+    system_current:
+      name: "${prefix} System Current"
+    system_soc:
+      name: "${prefix} System SOC"
+    system_power:
+      name: "${prefix} System Power"
+
+binary_sensor:
+  - platform: pylontech
+    pylontech_id: ${pylontech_id}
+    protocol_online:
+      name: "${prefix} Protocol Online"

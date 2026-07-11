@@ -1,0 +1,21 @@
+sensor:
+  - platform: pylontech
+    pylontech_id: ${pylontech_id}
+    battery: ${battery}
+    voltage:
+      name: "${prefix} Voltage"
+    current:
+      name: "${prefix} Current"
+    soc:
+      name: "${prefix} SOC"
+    temperature:
+      name: "${prefix} Temperature"
+    getpwr_cell_voltage_delta:
+      name: "${prefix} Cell Voltage Delta"
+
+binary_sensor:
+  - platform: pylontech
+    pylontech_id: ${pylontech_id}
+    battery: ${battery}
+    battery_online:
+      name: "${prefix} Online"

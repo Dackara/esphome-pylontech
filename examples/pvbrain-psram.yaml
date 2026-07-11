@@ -1,0 +1,48 @@
+# Example for ESP32-S3 / PVBrain-style installations.
+# The goal is to preserve internal RAM by moving large component-managed buffers to PSRAM.
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/Dackara/esphome-pylontech
+    components: [pylontech]
+
+psram:
+
+uart:
+  id: pylon_uart
+  tx_pin: GPIO17
+  rx_pin: GPIO18
+  baud_rate: 115200
+  rx_buffer_size: 8192
+
+pylontech:
+  id: pylon
+  uart_id: pylon_uart
+  role: master
+  memory_mode: psram_aggressive
+  rx_staging_buffer_size: 8192
+  command_gap: 250ms
+  enable_getpwr: true
+  publish_only_changes: true
+
+packages:
+  pylon_system: !include
+    file: packages/pylontech_system_recommended.yaml
+    vars:
+      pylontech_id: pylon
+      prefix: Pylontech
+
+  pylon_battery_1: !include
+    file: packages/pylontech_battery_recommended.yaml
+    vars:
+      pylontech_id: pylon
+      battery: "1"
+      prefix: Pylontech Battery 1
+
+  pylon_battery_1_cells: !include
+    file: packages/pylontech_battery_cells_15s.yaml
+    vars:
+      pylontech_id: pylon
+      battery: "1"
+      prefix: Pylontech Battery 1

@@ -1,7 +1,8 @@
-#include "pylontech.h"
+﻿#include "pylontech.h"
 #include "esphome/core/log.h"
 
 #include <cctype>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -17,7 +18,20 @@ static RAMAllocator<char> make_buffer_allocator(PylontechMemoryMode mode) {
   if (mode == PYLONTECH_MEMORY_INTERNAL) {
     return RAMAllocator<char>(RAMAllocator<char>::ALLOC_INTERNAL);
   }
+  if (mode == PYLONTECH_MEMORY_PSRAM || mode == PYLONTECH_MEMORY_PSRAM_AGGRESSIVE) {
+    return RAMAllocator<char>(RAMAllocator<char>::ALLOC_EXTERNAL);
+  }
   return RAMAllocator<char>(RAMAllocator<char>::ALLOC_EXTERNAL | RAMAllocator<char>::ALLOC_INTERNAL);
+}
+
+static RAMAllocator<uint8_t> make_byte_allocator(PylontechMemoryMode mode) {
+  if (mode == PYLONTECH_MEMORY_INTERNAL) {
+    return RAMAllocator<uint8_t>(RAMAllocator<uint8_t>::ALLOC_INTERNAL);
+  }
+  if (mode == PYLONTECH_MEMORY_PSRAM || mode == PYLONTECH_MEMORY_PSRAM_AGGRESSIVE) {
+    return RAMAllocator<uint8_t>(RAMAllocator<uint8_t>::ALLOC_EXTERNAL);
+  }
+  return RAMAllocator<uint8_t>(RAMAllocator<uint8_t>::ALLOC_EXTERNAL | RAMAllocator<uint8_t>::ALLOC_INTERNAL);
 }
 
 PylontechComponent::PylontechComponent(PylontechMemoryMode memory_mode)
@@ -27,10 +41,33 @@ PylontechComponent::PylontechComponent(PylontechMemoryMode memory_mode)
       getpwr_response_buffer_(make_buffer_allocator(memory_mode)),
       stat_response_buffer_(make_buffer_allocator(memory_mode)),
       bat_response_buffer_(make_buffer_allocator(memory_mode)),
-      soh_response_buffer_(make_buffer_allocator(memory_mode)) {
+      soh_response_buffer_(make_buffer_allocator(memory_mode)),
+      buffer_(RAMAllocator<PylontechBuffer>(
+          memory_mode == PYLONTECH_MEMORY_INTERNAL
+              ? RAMAllocator<PylontechBuffer>::ALLOC_INTERNAL
+              : ((memory_mode == PYLONTECH_MEMORY_PSRAM || memory_mode == PYLONTECH_MEMORY_PSRAM_AGGRESSIVE)
+                     ? RAMAllocator<PylontechBuffer>::ALLOC_EXTERNAL
+                     : (RAMAllocator<PylontechBuffer>::ALLOC_EXTERNAL | RAMAllocator<PylontechBuffer>::ALLOC_INTERNAL)))),
+      rx_staging_buffer_(make_byte_allocator(memory_mode)) {
   this->buffer_.reserve(PYLONTECH_NUM_BUFFERS);
   for (uint8_t i = 0; i < PYLONTECH_NUM_BUFFERS; i++) {
     this->buffer_.emplace_back(make_buffer_allocator(memory_mode));
+  }
+  this->rx_staging_buffer_.resize(PYLONTECH_DEFAULT_RX_STAGING_BUFFER_SIZE);
+}
+
+const char *PylontechComponent::memory_mode_to_string_() const {
+  switch (this->memory_mode_) {
+    case PYLONTECH_MEMORY_INTERNAL:
+      return "internal";
+    case PYLONTECH_MEMORY_AUTO:
+      return "auto";
+    case PYLONTECH_MEMORY_PSRAM:
+      return "psram";
+    case PYLONTECH_MEMORY_PSRAM_AGGRESSIVE:
+      return "psram_aggressive";
+    default:
+      return "unknown";
   }
 }
 
@@ -47,6 +84,23 @@ static uint32_t fnv1a_hash(const std::string &value) {
   return hash == 0 ? 1 : hash;
 }
 
+static void format_ascii_hex(const std::string &value, char *out, size_t out_size) {
+  if (out == nullptr || out_size == 0) {
+    return;
+  }
+  size_t offset = 0;
+  out[0] = '\0';
+  for (unsigned char c : value) {
+    if (offset + 4 >= out_size) {
+      break;
+    }
+    offset += std::snprintf(out + offset, out_size - offset, "%02X ", c);
+  }
+  if (offset > 0 && offset < out_size) {
+    out[offset - 1] = '\0';
+  }
+}
+
 static void publish_text_if_changed(text_sensor::TextSensor *sensor, const std::string &value) {
   if (sensor != nullptr && sensor->state != value) {
     sensor->publish_state(value);
@@ -61,6 +115,127 @@ static void publish_sensor_value(sensor::Sensor *sensor, float value, bool only_
     return;
   }
   sensor->publish_state(value);
+}
+
+void PylontechComponent::write_console_command_(const char *command) {
+  if (command == nullptr || command[0] == '\0') {
+    return;
+  }
+  if (this->is_slave_mode() && std::strcmp(command, "pwrsys") == 0) {
+    ESP_LOGV(TAG, "Suppressing unsupported pwrsys command in slave mode; using pwr instead");
+    command = "pwr";
+    if (this->response_capture_command_ == "pwrsys") {
+      this->response_capture_command_ = "pwr";
+    }
+    this->pending_pwr_after_pwrsys_ = false;
+  }
+  const uint32_t now = millis();
+  if (deadline_pending(now, this->command_gap_until_ms_)) {
+    this->pending_tx_command_ = command;
+    this->pending_tx_command_active_ = true;
+    this->diagnostic_tx_deferred_count_++;
+    this->publish_sensor_if_changed(this->tx_deferred_count_sensor_, this->diagnostic_tx_deferred_count_);
+    const uint32_t delay = this->command_gap_until_ms_ - now;
+    this->cancel_timeout("command_gap_send");
+    this->set_timeout("command_gap_send", delay, [this]() {
+      if (!this->pending_tx_command_active_) {
+        return;
+      }
+      std::string command = this->pending_tx_command_;
+      this->pending_tx_command_.clear();
+      this->pending_tx_command_active_ = false;
+      this->perform_write_console_command_(command);
+    });
+    ESP_LOGV(TAG, "TX deferred by command gap: command='%s' delay=%ums", command, delay);
+    return;
+  }
+  this->perform_write_console_command_(command);
+}
+
+void PylontechComponent::perform_write_console_command_(const std::string &command) {
+  if (command.empty()) {
+    return;
+  }
+  this->expected_command_echo_ = command;
+  this->received_command_echo_.clear();
+  this->command_echo_seen_ = false;
+  this->command_at_seen_ = false;
+  char tx[40];
+  std::snprintf(tx, sizeof(tx), "%s\n", command.c_str());
+  ESP_LOGD(TAG, "TX command='%s' len=%u", command.c_str(), static_cast<unsigned>(std::strlen(tx)));
+  this->write_str(tx);
+  this->command_gap_until_ms_ = millis() + this->command_gap_ms_;
+}
+
+void PylontechComponent::defer_until_prompt_(std::function<void()> callback) {
+  this->pending_prompt_callback_ = std::move(callback);
+  this->waiting_for_prompt_ = true;
+  this->cancel_timeout("command_prompt_fallback");
+  this->set_timeout("command_prompt_fallback", 750, [this]() {
+    ESP_LOGV(TAG, "Console prompt not observed; continuing after fallback delay");
+    this->run_prompt_callback_();
+  });
+}
+
+void PylontechComponent::run_prompt_callback_() {
+  if (!this->waiting_for_prompt_) {
+    return;
+  }
+  this->cancel_timeout("command_prompt_fallback");
+  this->waiting_for_prompt_ = false;
+  this->expected_command_echo_.clear();
+  this->received_command_echo_.clear();
+  auto callback = std::move(this->pending_prompt_callback_);
+  this->pending_prompt_callback_ = nullptr;
+  if (callback) {
+    callback();
+  }
+}
+
+void PylontechComponent::start_timeout_cooldown_() {
+  this->command_cooldown_until_ms_ = millis() + 1000;
+  this->cancel_timeout("command_timeout_cooldown");
+  this->set_timeout("command_timeout_cooldown", 1000, [this]() {
+    this->command_cooldown_until_ms_ = 0;
+    this->process_pending_requests_();
+  });
+}
+
+bool PylontechComponent::process_console_control_line_(const std::string &line) {
+  size_t first = line.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos) {
+    return true;
+  }
+  size_t last = line.find_last_not_of(" \t\r\n");
+  std::string cleaned = line.substr(first, last - first + 1);
+  if (cleaned == "@") {
+    this->command_at_seen_ = true;
+    return true;
+  }
+
+  std::string candidate = cleaned;
+  size_t prompt_separator = cleaned.rfind('>');
+  bool has_prompt_prefix = prompt_separator != std::string::npos &&
+                           (cleaned.find("pylon") != std::string::npos || cleaned.find("PYLON") != std::string::npos);
+  if (has_prompt_prefix) {
+    candidate = cleaned.substr(prompt_separator + 1);
+    size_t command_first = candidate.find_first_not_of(" \t");
+    candidate = command_first == std::string::npos ? std::string() : candidate.substr(command_first);
+  }
+
+  if (!this->expected_command_echo_.empty() && candidate == this->expected_command_echo_) {
+    this->received_command_echo_ = candidate;
+    this->command_echo_seen_ = true;
+    ESP_LOGV(TAG, "Console echo confirmed: %s", candidate.c_str());
+    return true;
+  }
+
+  if (has_prompt_prefix && candidate.empty()) {
+    ESP_LOGV(TAG, "Console prompt received");
+    this->run_prompt_callback_();
+    return true;
+  }
+  return false;
 }
 
 void PylontechBattery::publish_sensor_if_changed(sensor::Sensor *sensor, float value) const {
@@ -162,15 +337,281 @@ void PylontechComponent::update_uart_queue_diagnostics_() {
   }
 }
 
+void PylontechComponent::publish_rx_staging_used_() {
+  this->publish_sensor_if_changed(this->rx_staging_buffer_used_sensor_, this->rx_staging_count_);
+}
+
+void PylontechComponent::publish_memory_diagnostics_() {
+  size_t total_capacity = this->rx_staging_buffer_.capacity();
+  total_capacity += this->info_response_buffer_.capacity();
+  total_capacity += this->info_full_response_buffer_.capacity();
+  total_capacity += this->getpwr_response_buffer_.capacity();
+  total_capacity += this->stat_response_buffer_.capacity();
+  total_capacity += this->bat_response_buffer_.capacity();
+  total_capacity += this->soh_response_buffer_.capacity();
+  for (const auto &buffer : this->buffer_) {
+    total_capacity += buffer.capacity();
+  }
+
+  const bool strict_external = this->memory_mode_ == PYLONTECH_MEMORY_PSRAM ||
+                               this->memory_mode_ == PYLONTECH_MEMORY_PSRAM_AGGRESSIVE;
+  this->publish_sensor_if_changed(this->buffer_psram_capacity_sensor_, strict_external ? total_capacity : 0);
+  this->publish_sensor_if_changed(this->buffer_internal_capacity_sensor_, strict_external ? 0 : total_capacity);
+  this->publish_sensor_if_changed(this->buffer_total_capacity_sensor_, total_capacity);
+  publish_text_if_changed(this->memory_mode_text_sensor_, this->memory_mode_to_string_());
+}
+
+void PylontechComponent::publish_system_status_from_power_state_(const std::string &state) {
+  if (state.empty()) {
+    return;
+  }
+  std::string normalized = state;
+  std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (normalized.find("dischg") != std::string::npos || normalized.find("discharge") != std::string::npos) {
+    publish_text_if_changed(this->system_status_text_sensor_, "discharging");
+  } else if (normalized.find("charge") != std::string::npos) {
+    publish_text_if_changed(this->system_status_text_sensor_, "charging");
+  } else if (normalized.find("idle") != std::string::npos) {
+    publish_text_if_changed(this->system_status_text_sensor_, "idle");
+  } else {
+    publish_text_if_changed(this->system_status_text_sensor_, state);
+  }
+}
+
+void PylontechComponent::reserve_aggressive_buffers_() {
+  if (this->memory_mode_ != PYLONTECH_MEMORY_PSRAM_AGGRESSIVE) {
+    return;
+  }
+  this->info_response_buffer_.reserve(PYLONTECH_MAX_LINE_LENGTH);
+  this->info_full_response_buffer_.reserve(PYLONTECH_MAX_INFO_RESPONSE_LENGTH);
+  this->getpwr_response_buffer_.reserve(PYLONTECH_MAX_INFO_RESPONSE_LENGTH);
+  this->stat_response_buffer_.reserve(PYLONTECH_MAX_INFO_RESPONSE_LENGTH);
+  this->bat_response_buffer_.reserve(PYLONTECH_MAX_INFO_RESPONSE_LENGTH);
+  this->soh_response_buffer_.reserve(PYLONTECH_MAX_INFO_RESPONSE_LENGTH);
+  for (auto &buffer : this->buffer_) {
+    buffer.reserve(PYLONTECH_MAX_LINE_LENGTH);
+  }
+}
+
+bool PylontechComponent::push_rx_staging_byte_(uint8_t data) {
+  if (this->rx_staging_buffer_.empty()) {
+    return false;
+  }
+  if (this->rx_staging_count_ >= this->rx_staging_buffer_size_) {
+    this->diagnostic_rx_staging_buffer_overflow_count_++;
+    this->publish_sensor_if_changed(this->rx_staging_buffer_overflow_count_sensor_,
+                                    this->diagnostic_rx_staging_buffer_overflow_count_);
+    return false;
+  }
+  this->rx_staging_buffer_[this->rx_staging_write_] = data;
+  this->rx_staging_write_ = (this->rx_staging_write_ + 1) % this->rx_staging_buffer_size_;
+  this->rx_staging_count_++;
+  if (this->rx_staging_count_ > this->diagnostic_rx_staging_buffer_high_watermark_) {
+    this->diagnostic_rx_staging_buffer_high_watermark_ = this->rx_staging_count_;
+    this->publish_sensor_if_changed(this->rx_staging_buffer_high_watermark_sensor_, this->rx_staging_count_);
+  }
+  return true;
+}
+
+bool PylontechComponent::peek_rx_staging_byte_(uint8_t *data) const {
+  if (data == nullptr || this->rx_staging_count_ == 0 || this->rx_staging_buffer_.empty()) {
+    return false;
+  }
+  *data = this->rx_staging_buffer_[this->rx_staging_read_];
+  return true;
+}
+
+bool PylontechComponent::pop_rx_staging_byte_(uint8_t *data) {
+  if (!this->peek_rx_staging_byte_(data)) {
+    return false;
+  }
+  this->rx_staging_read_ = (this->rx_staging_read_ + 1) % this->rx_staging_buffer_size_;
+  this->rx_staging_count_--;
+  return true;
+}
+
+bool PylontechComponent::line_queue_has_free_slot_() const {
+  return ((this->buffer_index_write_ + 1) % PYLONTECH_NUM_BUFFERS) != this->buffer_index_read_;
+}
+
+bool PylontechComponent::finalize_current_line_() {
+  if (!this->line_queue_has_free_slot_()) {
+    if (this->diagnostics_enabled_ && !this->uart_queue_full_latched_) {
+      this->uart_queue_full_latched_ = true;
+      this->diagnostic_uart_queue_full_count_++;
+      this->publish_sensor_if_changed(this->uart_queue_full_count_sensor_, this->diagnostic_uart_queue_full_count_);
+    }
+    return false;
+  }
+  ESP_LOGVV(TAG, "RX line buffered (%u bytes): %s",
+            static_cast<unsigned>(this->buffer_[this->buffer_index_write_].length()),
+            this->buffer_[this->buffer_index_write_].c_str());
+  this->buffer_index_write_ = (this->buffer_index_write_ + 1) % PYLONTECH_NUM_BUFFERS;
+  this->buffer_[this->buffer_index_write_].clear();
+  this->uart_queue_full_latched_ = false;
+  this->update_uart_queue_diagnostics_();
+  return true;
+}
+
+uint16_t PylontechComponent::drain_rx_staging_() {
+  uint16_t processed = 0;
+  uint8_t data;
+  while (processed < PYLONTECH_MAX_BYTES_PER_LOOP && this->peek_rx_staging_byte_(&data)) {
+    if (this->active_info_address_ != 0) {
+      this->pop_rx_staging_byte_(&data);
+      this->process_info_byte_(data);
+      processed++;
+      continue;
+    }
+
+    const bool prompt_terminator = this->waiting_for_prompt_ && data == '>';
+    const bool line_terminator = data == ASCII_LF || prompt_terminator;
+    if ((line_terminator || this->buffer_[this->buffer_index_write_].length() >= PYLONTECH_MAX_LINE_LENGTH) &&
+        !this->line_queue_has_free_slot_()) {
+      break;
+    }
+
+    this->pop_rx_staging_byte_(&data);
+    this->buffer_[this->buffer_index_write_] += static_cast<char>(data);
+    processed++;
+
+    if (line_terminator || this->buffer_[this->buffer_index_write_].length() >= PYLONTECH_MAX_LINE_LENGTH) {
+      this->finalize_current_line_();
+    }
+  }
+  this->publish_rx_staging_used_();
+  return processed;
+}
+
+void PylontechComponent::reset_pwr_aggregates_() {
+  this->pwr_aggregate_count_ = 0;
+  this->pwr_temperature_sum_mc_ = 0;
+}
+
+void PylontechComponent::update_pwr_aggregates_(const PylontechPowerLine &line) {
+  if (this->pwr_aggregate_count_ == 0) {
+    this->pwr_voltage_min_mv_ = this->pwr_voltage_max_mv_ = line.voltage_mv;
+    this->pwr_current_min_ma_ = this->pwr_current_max_ma_ = line.current_ma;
+    this->pwr_soc_min_ = this->pwr_soc_max_ = line.soc_percent;
+    this->pwr_temperature_min_mc_ = this->pwr_temperature_max_mc_ = line.temperature_mc;
+    this->pwr_temperature_min_battery_ = this->pwr_temperature_max_battery_ = line.battery_address;
+    this->pwr_voltage_min_battery_ = this->pwr_voltage_max_battery_ = line.battery_address;
+    this->pwr_current_min_battery_ = this->pwr_current_max_battery_ = line.battery_address;
+    this->pwr_soc_min_battery_ = this->pwr_soc_max_battery_ = line.battery_address;
+  } else {
+    if (line.voltage_mv < this->pwr_voltage_min_mv_) { this->pwr_voltage_min_mv_ = line.voltage_mv; this->pwr_voltage_min_battery_ = line.battery_address; }
+    if (line.voltage_mv > this->pwr_voltage_max_mv_) { this->pwr_voltage_max_mv_ = line.voltage_mv; this->pwr_voltage_max_battery_ = line.battery_address; }
+    if (line.current_ma < this->pwr_current_min_ma_) { this->pwr_current_min_ma_ = line.current_ma; this->pwr_current_min_battery_ = line.battery_address; }
+    if (line.current_ma > this->pwr_current_max_ma_) { this->pwr_current_max_ma_ = line.current_ma; this->pwr_current_max_battery_ = line.battery_address; }
+    if (line.soc_percent < this->pwr_soc_min_) { this->pwr_soc_min_ = line.soc_percent; this->pwr_soc_min_battery_ = line.battery_address; }
+    if (line.soc_percent > this->pwr_soc_max_) { this->pwr_soc_max_ = line.soc_percent; this->pwr_soc_max_battery_ = line.battery_address; }
+    if (line.temperature_mc < this->pwr_temperature_min_mc_) {
+      this->pwr_temperature_min_mc_ = line.temperature_mc;
+      this->pwr_temperature_min_battery_ = line.battery_address;
+    }
+    if (line.temperature_mc > this->pwr_temperature_max_mc_) {
+      this->pwr_temperature_max_mc_ = line.temperature_mc;
+      this->pwr_temperature_max_battery_ = line.battery_address;
+    }
+  }
+  this->pwr_temperature_sum_mc_ += line.temperature_mc;
+  this->pwr_aggregate_count_++;
+}
+
+void PylontechComponent::publish_pwr_aggregates_() {
+  if (this->pwr_aggregate_count_ == 0)
+    return;
+  this->publish_sensor_if_changed(this->pack_voltage_delta_sensor_,
+                                  (this->pwr_voltage_max_mv_ - this->pwr_voltage_min_mv_) / 1000.0f);
+  this->publish_sensor_if_changed(this->pack_current_delta_sensor_,
+                                  (this->pwr_current_max_ma_ - this->pwr_current_min_ma_) / 1000.0f);
+  this->publish_sensor_if_changed(this->pack_soc_delta_sensor_, this->pwr_soc_max_ - this->pwr_soc_min_);
+  this->publish_sensor_if_changed(this->pack_voltage_min_battery_sensor_, this->pwr_voltage_min_battery_);
+  this->publish_sensor_if_changed(this->pack_voltage_max_battery_sensor_, this->pwr_voltage_max_battery_);
+  this->publish_sensor_if_changed(this->pack_current_min_battery_sensor_, this->pwr_current_min_battery_);
+  this->publish_sensor_if_changed(this->pack_current_max_battery_sensor_, this->pwr_current_max_battery_);
+  this->publish_sensor_if_changed(this->pack_soc_min_battery_sensor_, this->pwr_soc_min_battery_);
+  this->publish_sensor_if_changed(this->pack_soc_max_battery_sensor_, this->pwr_soc_max_battery_);
+  this->publish_sensor_if_changed(this->pack_temperature_min_sensor_, this->pwr_temperature_min_mc_ / 1000.0f);
+  this->publish_sensor_if_changed(this->pack_temperature_max_sensor_, this->pwr_temperature_max_mc_ / 1000.0f);
+  this->publish_sensor_if_changed(this->pack_temperature_average_sensor_,
+                                  this->pwr_temperature_sum_mc_ / (1000.0f * this->pwr_aggregate_count_));
+  this->publish_sensor_if_changed(this->pack_temperature_delta_sensor_,
+                                  (this->pwr_temperature_max_mc_ - this->pwr_temperature_min_mc_) / 1000.0f);
+  this->publish_sensor_if_changed(this->pack_temperature_min_battery_sensor_, this->pwr_temperature_min_battery_);
+  this->publish_sensor_if_changed(this->pack_temperature_max_battery_sensor_, this->pwr_temperature_max_battery_);
+}
+
+void PylontechComponent::update_system_derived_() {
+  if (std::isnan(this->latest_system_voltage_v_) || std::isnan(this->latest_system_current_a_) ||
+      std::isnan(this->latest_system_rc_ah_) || std::isnan(this->latest_system_fcc_ah_))
+    return;
+  const uint32_t now = millis();
+  if (std::isnan(this->filtered_system_current_a_)) {
+    this->filtered_system_current_a_ = this->latest_system_current_a_;
+  } else {
+    const uint32_t elapsed = now - this->filtered_system_current_ms_;
+    const float alpha = this->time_estimation_smoothing_ms_ == 0
+                            ? 1.0f
+                            : std::min(1.0f, elapsed / static_cast<float>(this->time_estimation_smoothing_ms_));
+    this->filtered_system_current_a_ += alpha * (this->latest_system_current_a_ - this->filtered_system_current_a_);
+  }
+  this->filtered_system_current_ms_ = now;
+  const float missing_ah = std::max(0.0f, this->latest_system_fcc_ah_ - this->latest_system_rc_ah_);
+  this->publish_sensor_if_changed(this->system_power_sensor_,
+                                  this->latest_system_voltage_v_ * this->latest_system_current_a_);
+  this->publish_sensor_if_changed(this->system_missing_capacity_sensor_, missing_ah);
+  this->publish_sensor_if_changed(this->system_remaining_energy_sensor_,
+                                  this->latest_system_voltage_v_ * this->latest_system_rc_ah_);
+  this->publish_sensor_if_changed(this->system_missing_energy_sensor_, this->latest_system_voltage_v_ * missing_ah);
+  const float charge_seconds = this->filtered_system_current_a_ >= this->time_estimation_min_current_a_
+                                   ? (missing_ah / this->filtered_system_current_a_) * 3600.0f
+                                   : 0.0f;
+  const float discharge_seconds = this->filtered_system_current_a_ <= -this->time_estimation_min_current_a_
+                                      ? (this->latest_system_rc_ah_ / -this->filtered_system_current_a_) * 3600.0f
+                                      : 0.0f;
+  this->publish_sensor_if_changed(this->system_charge_time_seconds_sensor_, charge_seconds);
+  this->publish_sensor_if_changed(this->system_discharge_time_seconds_sensor_, discharge_seconds);
+}
+
 void PylontechBattery::dump_config() {
   ESP_LOGCONFIG(TAG, "  Battery listener address: %u", this->address_);
   LOG_SENSOR("    ", "Voltage", this->voltage_sensor_);
   LOG_SENSOR("    ", "Current", this->current_sensor_);
   LOG_SENSOR("    ", "Temperature", this->temperature_sensor_);
   LOG_SENSOR("    ", "Coulomb", this->soc_sensor_);
+  LOG_SENSOR("    ", "GETPWR cell voltage delta", this->getpwr_cell_voltage_delta_sensor_);
+  LOG_SENSOR("    ", "BAT cell current delta", this->bat_cell_current_delta_sensor_);
+  LOG_BINARY_SENSOR("    ", "Online", this->online_binary_sensor_);
+}
+
+void PylontechBattery::mark_seen() {
+  this->seen_in_presence_cycle_ = true;
+  this->missed_presence_cycles_ = 0;
+  if (this->online_binary_sensor_ != nullptr && !this->online_binary_sensor_->state) {
+    this->online_binary_sensor_->publish_state(true);
+  }
+}
+
+void PylontechBattery::finish_presence_cycle() {
+  if (this->seen_in_presence_cycle_) {
+    return;
+  }
+  if (this->missed_presence_cycles_ < 255) {
+    this->missed_presence_cycles_++;
+  }
+  if (this->online_binary_sensor_ != nullptr && this->missed_presence_cycles_ >= 3 &&
+      this->online_binary_sensor_->state) {
+    this->online_binary_sensor_->publish_state(false);
+  }
 }
 
 void PylontechBattery::publish_power_line(const PylontechPowerLine &line) {
+  this->mark_seen();
+  this->latest_voltage_v_ = line.voltage_mv / 1000.0f;
+  this->latest_current_a_ = line.current_ma / 1000.0f;
+  this->latest_soc_percent_ = line.soc_percent;
   ESP_LOGV(TAG,
            "Publishing battery %d: %.3fV %.3fA %.1fC coulomb=%d%% cell_low=%.3fV cell_high=%.3fV",
            line.battery_address, line.voltage_mv / 1000.0f, line.current_ma / 1000.0f,
@@ -185,6 +626,7 @@ void PylontechBattery::publish_power_line(const PylontechPowerLine &line) {
   publish_sensor_if_changed(this->cell_voltage_low_sensor_, line.voltage_low_mv / 1000.0f);
   publish_sensor_if_changed(this->cell_voltage_high_sensor_, line.voltage_high_mv / 1000.0f);
   publish_sensor_if_changed(this->soc_sensor_, line.soc_percent);
+  publish_sensor_if_changed(this->power_sensor_, (line.voltage_mv * line.current_ma) / 1000000.0f);
   publish_sensor_if_changed(this->mos_temperature_sensor_,
                             line.has_mos_temperature ? line.mos_temperature_mc / 1000.0f : NAN);
 
@@ -195,14 +637,23 @@ void PylontechBattery::publish_power_line(const PylontechPowerLine &line) {
   publish_text_if_changed(this->battery_voltage_state_text_sensor_, line.battery_voltage_state);
   publish_text_if_changed(this->battery_temperature_state_text_sensor_, line.battery_temperature_state);
   publish_text_if_changed(this->mos_state_text_sensor_, line.mos_state);
+  this->update_time_estimates();
 }
 
 void PylontechBattery::publish_voltage(float voltage) const {
+  this->latest_voltage_v_ = voltage;
   publish_sensor_if_changed(this->voltage_sensor_, voltage);
+  if (!std::isnan(this->latest_current_a_))
+    publish_sensor_if_changed(this->power_sensor_, voltage * this->latest_current_a_);
+  this->update_time_estimates();
 }
 
 void PylontechBattery::publish_current(float current) const {
+  this->latest_current_a_ = current;
   publish_sensor_if_changed(this->current_sensor_, current);
+  if (!std::isnan(this->latest_voltage_v_))
+    publish_sensor_if_changed(this->power_sensor_, this->latest_voltage_v_ * current);
+  this->update_time_estimates();
 }
 
 void PylontechBattery::publish_temperature(float temperature) const {
@@ -210,11 +661,23 @@ void PylontechBattery::publish_temperature(float temperature) const {
 }
 
 void PylontechBattery::publish_soc(float soc) const {
+  this->latest_soc_percent_ = soc;
   publish_sensor_if_changed(this->soc_sensor_, soc);
+  this->update_time_estimates();
 }
 
 void PylontechBattery::publish_total_coulomb(float total_coulomb) const {
+  this->latest_total_coulomb_ah_ = total_coulomb;
   publish_sensor_if_changed(this->total_coulomb_sensor_, total_coulomb);
+  if (!std::isnan(this->latest_voltage_v_))
+    publish_sensor_if_changed(this->remaining_energy_sensor_, total_coulomb * this->latest_voltage_v_);
+  if (!std::isnan(this->latest_soc_percent_) && this->latest_soc_percent_ > 0.0f) {
+    const float missing = std::max(0.0f, total_coulomb * 100.0f / this->latest_soc_percent_ - total_coulomb);
+    publish_sensor_if_changed(this->missing_capacity_sensor_, missing);
+    if (!std::isnan(this->latest_voltage_v_))
+      publish_sensor_if_changed(this->missing_energy_sensor_, missing * this->latest_voltage_v_);
+  }
+  this->update_time_estimates();
 }
 
 void PylontechBattery::publish_max_voltage(float max_voltage) const {
@@ -382,11 +845,22 @@ void PylontechBattery::publish_getpwr_summary(int voltage_mv, int current_ma, in
                                               const std::string &base_state, const std::string &voltage_state,
                                               const std::string &current_state,
                                               const std::string &temperature_state) const {
-  publish_sensor_if_changed(this->getpwr_voltage_sensor_, voltage_mv / 1000.0f);
+  const float voltage_v = voltage_mv / 1000.0f;
+  this->latest_voltage_v_ = voltage_v;
+  this->latest_current_a_ = current_ma / 1000.0f;
+  const float residual_ah = residual_ma / 1000.0f;
+  this->latest_remaining_capacity_ah_ = residual_ah;
+  publish_sensor_if_changed(this->getpwr_voltage_sensor_, voltage_v);
   publish_sensor_if_changed(this->getpwr_current_sensor_, current_ma / 1000.0f);
   publish_sensor_if_changed(this->getpwr_temperature_sensor_, temperature_mc / 1000.0f);
-  publish_sensor_if_changed(this->getpwr_residual_capacity_sensor_, residual_ma / 1000.0f);
-  publish_sensor_if_changed(this->getpwr_residual_ma_sensor_, residual_ma);
+  publish_sensor_if_changed(this->getpwr_remaining_capacity_sensor_, residual_ah);
+  publish_sensor_if_changed(this->remaining_energy_sensor_, residual_ah * voltage_v);
+  if (!std::isnan(this->latest_soc_percent_) && this->latest_soc_percent_ > 0.0f) {
+    const float full_capacity_ah = residual_ah * 100.0f / this->latest_soc_percent_;
+    const float missing_capacity_ah = std::max(0.0f, full_capacity_ah - residual_ah);
+    publish_sensor_if_changed(this->missing_capacity_sensor_, missing_capacity_ah);
+    publish_sensor_if_changed(this->missing_energy_sensor_, missing_capacity_ah * voltage_v);
+  }
 
   if (!base_state.empty())
     publish_text_if_changed(this->base_state_text_sensor_, base_state);
@@ -396,11 +870,63 @@ void PylontechBattery::publish_getpwr_summary(int voltage_mv, int current_ma, in
     publish_text_if_changed(this->current_state_text_sensor_, current_state);
   if (!temperature_state.empty())
     publish_text_if_changed(this->temperature_state_text_sensor_, temperature_state);
+  this->update_time_estimates();
 }
 
 void PylontechBattery::publish_getpwr_tail(int tail_1_value, int tail_2_value) const {
   publish_sensor_if_changed(this->getpwr_tail_1_sensor_, tail_1_value);
   publish_sensor_if_changed(this->getpwr_tail_2_sensor_, tail_2_value);
+}
+
+void PylontechBattery::publish_getpwr_cell_voltage_delta(float value) const {
+  publish_sensor_if_changed(this->getpwr_cell_voltage_delta_sensor_, value);
+}
+
+void PylontechBattery::publish_getpwr_cell_extrema(float minimum, uint8_t minimum_cell, float maximum,
+                                                   uint8_t maximum_cell) const {
+  publish_sensor_if_changed(this->getpwr_cell_voltage_min_sensor_, minimum);
+  publish_sensor_if_changed(this->getpwr_cell_voltage_min_index_sensor_, minimum_cell);
+  publish_sensor_if_changed(this->getpwr_cell_voltage_max_sensor_, maximum);
+  publish_sensor_if_changed(this->getpwr_cell_voltage_max_index_sensor_, maximum_cell);
+}
+
+void PylontechBattery::update_time_estimates() const {
+  if (std::isnan(this->latest_current_a_)) {
+    publish_sensor_if_changed(this->charge_time_seconds_sensor_, 0);
+    publish_sensor_if_changed(this->discharge_time_seconds_sensor_, 0);
+    return;
+  }
+
+  float remaining_ah = this->latest_remaining_capacity_ah_;
+  if (std::isnan(remaining_ah) && !std::isnan(this->latest_total_coulomb_ah_)) {
+    remaining_ah = this->latest_total_coulomb_ah_;
+  }
+
+  float full_capacity_ah = NAN;
+  if (!std::isnan(remaining_ah) && !std::isnan(this->latest_soc_percent_) && this->latest_soc_percent_ > 0.0f) {
+    full_capacity_ah = remaining_ah * 100.0f / this->latest_soc_percent_;
+  }
+
+  if (std::isnan(remaining_ah)) {
+    publish_sensor_if_changed(this->charge_time_seconds_sensor_, 0);
+    publish_sensor_if_changed(this->discharge_time_seconds_sensor_, 0);
+    return;
+  }
+
+  const float min_current_a = 1.0f;
+  const float missing_ah = std::isnan(full_capacity_ah) ? NAN : std::max(0.0f, full_capacity_ah - remaining_ah);
+  const float charge_seconds = (!std::isnan(missing_ah) && this->latest_current_a_ >= min_current_a)
+                                   ? (missing_ah / this->latest_current_a_) * 3600.0f
+                                   : 0.0f;
+  const float discharge_seconds = this->latest_current_a_ <= -min_current_a
+                                      ? (remaining_ah / -this->latest_current_a_) * 3600.0f
+                                      : 0.0f;
+  publish_sensor_if_changed(this->charge_time_seconds_sensor_, charge_seconds);
+  publish_sensor_if_changed(this->discharge_time_seconds_sensor_, discharge_seconds);
+}
+
+void PylontechBattery::publish_bat_cell_current_delta(float value) const {
+  publish_sensor_if_changed(this->bat_cell_current_delta_sensor_, value);
 }
 
 void PylontechBattery::publish_cell_detail(uint8_t cell, int voltage_mv, int temperature_mc,
@@ -474,6 +1000,7 @@ void PylontechBattery::publish_soh_cell_detail(uint8_t cell, int voltage_mv, int
 void PylontechComponent::setup() {
   ESP_LOGCONFIG(TAG, "Setting up Pylontech component...");
   this->check_uart_settings(115200, 1, uart::UART_CONFIG_PARITY_NONE, 8);
+  this->reserve_aggressive_buffers_();
   this->info_response_buffer_.reserve(160);
   uint16_t flushed = 0;
   while (this->available() != 0) {
@@ -489,6 +1016,11 @@ void PylontechComponent::setup() {
   this->publish_sensor_if_changed(this->timeout_count_sensor_, 0);
   this->publish_sensor_if_changed(this->uart_queue_high_watermark_sensor_, 0);
   this->publish_sensor_if_changed(this->uart_queue_full_count_sensor_, 0);
+  this->publish_sensor_if_changed(this->rx_staging_buffer_used_sensor_, 0);
+  this->publish_sensor_if_changed(this->rx_staging_buffer_high_watermark_sensor_, 0);
+  this->publish_sensor_if_changed(this->rx_staging_buffer_overflow_count_sensor_, 0);
+  this->publish_sensor_if_changed(this->tx_deferred_count_sensor_, 0);
+  this->publish_memory_diagnostics_();
   this->publish_configured_role_();
   publish_text_if_changed(this->observed_role_text_sensor_, "Unknown");
   publish_text_if_changed(this->role_validation_text_sensor_, "Not checked");
@@ -518,10 +1050,9 @@ void PylontechComponent::setup() {
 void PylontechComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "Pylontech:");
   ESP_LOGCONFIG(TAG, "  Role: %s", this->role_ == PYLONTECH_ROLE_MASTER ? "master" : "slave");
-  const char *memory_mode = this->memory_mode_ == PYLONTECH_MEMORY_INTERNAL
-                                ? "internal"
-                                : (this->memory_mode_ == PYLONTECH_MEMORY_PSRAM ? "psram" : "auto");
-  ESP_LOGCONFIG(TAG, "  Buffer memory mode: %s", memory_mode);
+  ESP_LOGCONFIG(TAG, "  Buffer memory mode: %s", this->memory_mode_to_string_());
+  ESP_LOGCONFIG(TAG, "  RX staging buffer size: %u bytes", static_cast<unsigned>(this->rx_staging_buffer_size_));
+  ESP_LOGCONFIG(TAG, "  Command gap: %ums", this->command_gap_ms_);
   ESP_LOGCONFIG(TAG, "  Automatic info: %s", YESNO(this->enable_info_));
   ESP_LOGCONFIG(TAG, "  Info interval: %ums", this->info_interval_);
   ESP_LOGCONFIG(TAG, "  Info startup delay: %ums", this->info_startup_delay_);
@@ -556,6 +1087,14 @@ void PylontechComponent::dump_config() {
   LOG_SENSOR("  ", "Timeout count", this->timeout_count_sensor_);
   LOG_SENSOR("  ", "UART queue high watermark", this->uart_queue_high_watermark_sensor_);
   LOG_SENSOR("  ", "UART queue pause count", this->uart_queue_full_count_sensor_);
+  LOG_SENSOR("  ", "RX staging buffer used", this->rx_staging_buffer_used_sensor_);
+  LOG_SENSOR("  ", "RX staging high watermark", this->rx_staging_buffer_high_watermark_sensor_);
+  LOG_SENSOR("  ", "RX staging overflow count", this->rx_staging_buffer_overflow_count_sensor_);
+  LOG_SENSOR("  ", "Buffer internal capacity", this->buffer_internal_capacity_sensor_);
+  LOG_SENSOR("  ", "Buffer PSRAM capacity", this->buffer_psram_capacity_sensor_);
+  LOG_SENSOR("  ", "Buffer total capacity", this->buffer_total_capacity_sensor_);
+  LOG_SENSOR("  ", "TX deferred count", this->tx_deferred_count_sensor_);
+  LOG_TEXT_SENSOR("  ", "Memory mode", this->memory_mode_text_sensor_);
   for (auto *battery : this->batteries_) {
     if (battery != nullptr) {
       battery->dump_config();
@@ -572,7 +1111,9 @@ void PylontechComponent::abort_active_sequences_() {
                             "response_capture_timeout", "send_pwr_after_pwrsys_complete",
                             "send_getpwr_after_pwr_complete", "login_debug_complete",
                             "automatic_us2000b_initialization", "us2000b_send_frame", "us2000b_restore_baud",
-                            "us2000b_complete", "login_debug_retry_fast", "us2000b_retry_fast"};
+                            "us2000b_complete", "login_debug_retry_fast", "us2000b_retry_fast",
+                            "command_prompt_fallback", "command_timeout_cooldown", "command_gap_send",
+                            "send_pwr_after_pwrsys_timeout", "login_debug_after_pwrsys_reject"};
   for (const char *timeout : timeouts) {
     this->cancel_timeout(timeout);
   }
@@ -602,6 +1143,7 @@ void PylontechComponent::abort_active_sequences_() {
   this->pending_soh_after_bat_ = false;
   this->pending_pwr_after_pwrsys_ = false;
   this->pending_getpwr_after_pwr_ = false;
+  this->pending_pwrsys_retry_after_login_debug_ = false;
   this->active_slow_sequence_ = false;
   this->response_capture_command_.clear();
   this->login_debug_active_ = false;
@@ -614,6 +1156,14 @@ void PylontechComponent::abort_active_sequences_() {
   this->us2000b_initialization_active_ = false;
   this->pending_login_debug_ = false;
   this->pending_us2000b_initialization_ = false;
+  this->waiting_for_prompt_ = false;
+  this->pending_prompt_callback_ = nullptr;
+  this->expected_command_echo_.clear();
+  this->received_command_echo_.clear();
+  this->pending_tx_command_.clear();
+  this->pending_tx_command_active_ = false;
+  this->command_gap_until_ms_ = 0;
+  this->command_cooldown_until_ms_ = 0;
   this->diagnostic_active_command_ = nullptr;
   this->diagnostic_active_address_ = 0;
   this->fast_command_failures_ = 0;
@@ -631,6 +1181,10 @@ void PylontechComponent::abort_active_sequences_() {
   }
   this->buffer_index_read_ = 0;
   this->buffer_index_write_ = 0;
+  this->rx_staging_read_ = 0;
+  this->rx_staging_write_ = 0;
+  this->rx_staging_count_ = 0;
+  this->publish_rx_staging_used_();
   while (this->available() > 0) {
     this->read();
   }
@@ -757,6 +1311,20 @@ void PylontechComponent::set_enable_soh(bool enable) {
   }
 }
 
+void PylontechComponent::set_rx_staging_buffer_size(uint32_t size) {
+  if (size < 512) {
+    size = 512;
+  }
+  this->rx_staging_buffer_size_ = size;
+  this->rx_staging_buffer_.clear();
+  this->rx_staging_buffer_.resize(size);
+  this->rx_staging_read_ = 0;
+  this->rx_staging_write_ = 0;
+  this->rx_staging_count_ = 0;
+  this->diagnostic_rx_staging_buffer_high_watermark_ = 0;
+  this->diagnostic_rx_staging_buffer_overflow_count_ = 0;
+}
+
 void PylontechComponent::set_publish_only_changes(bool enable) {
   this->publish_only_changes_ = enable;
   for (auto *battery : this->batteries_) {
@@ -781,17 +1349,18 @@ void PylontechComponent::update() {
     return;
   }
 
-  if (!this->is_slave_mode()) {
+  if (this->is_slave_mode()) {
+    ESP_LOGV(TAG, "TX: pwr (slave mode)");
+    this->pending_pwr_after_pwrsys_ = false;
+    this->pending_getpwr_after_pwr_ = this->enable_getpwr_;
+    this->start_response_capture_("pwr");
+    this->write_console_command_("pwr");
+  } else {
     ESP_LOGV(TAG, "TX: pwrsys");
     this->pending_pwr_after_pwrsys_ = true;
     this->pending_getpwr_after_pwr_ = this->enable_getpwr_;
     this->start_response_capture_("pwrsys");
-    this->write_str("pwrsys\n");
-  } else {
-    ESP_LOGV(TAG, "TX: pwr (slave mode)");
-    this->pending_getpwr_after_pwr_ = this->enable_getpwr_;
-    this->start_response_capture_("pwr");
-    this->write_str("pwr\n");
+    this->write_console_command_("pwrsys");
   }
 }
 
@@ -937,11 +1506,18 @@ bool PylontechComponent::start_login_debug_() {
   this->login_debug_recovery_has_run_ = true;
   publish_text_if_changed(this->last_command_text_sensor_, "LOGIN DEBUG");
   ESP_LOGI(TAG, "TX: login debug");
-  this->write_str("login debug\n");
+  this->write_console_command_("login debug");
   this->set_timeout("login_debug_complete", 500, [this]() {
     this->login_debug_active_ = false;
     this->set_timeout("login_debug_retry_fast", 250, [this]() {
-      if (!this->command_busy_()) {
+      if (this->pending_pwrsys_retry_after_login_debug_ && !this->command_busy_()) {
+        this->pending_pwrsys_retry_after_login_debug_ = false;
+        ESP_LOGI(TAG, "Retrying PWRSYS after login debug recovery");
+        this->pending_pwr_after_pwrsys_ = true;
+        this->pending_getpwr_after_pwr_ = this->enable_getpwr_;
+        this->start_response_capture_("pwrsys");
+        this->write_console_command_("pwrsys");
+      } else if (!this->command_busy_()) {
         this->update();
       }
     });
@@ -977,7 +1553,7 @@ bool PylontechComponent::start_us2000b_initialization_() {
   this->set_timeout("us2000b_restore_baud", 600, [this]() {
     this->parent_->set_baud_rate(115200);
     this->parent_->load_settings(false);
-    this->write_str("login debug\n");
+    this->write_console_command_("login debug");
   });
   this->set_timeout("us2000b_complete", 1200, [this]() { this->finish_us2000b_initialization_(); });
   return true;
@@ -1035,18 +1611,20 @@ void PylontechComponent::send_info_for_address_(uint8_t address) {
 
   if (this->is_slave_mode() || address <= 1) {
     ESP_LOGV(TAG, "TX: info (battery %u, line parser v4)", address);
-    this->write_str("info\n");
+    this->write_console_command_("info");
     return;
   }
 
   char command[16];
-  std::snprintf(command, sizeof(command), "info %u\n", address);
+  std::snprintf(command, sizeof(command), "info %u", address);
   ESP_LOGV(TAG, "TX: info %u (line parser v4)", address);
-  this->write_str(command);
+  this->write_console_command_(command);
 }
 
 bool PylontechComponent::start_getpwr_sequence_() {
   const uint32_t now = millis();
+  this->system_getpwr_extrema_valid_ = false;
+  this->system_getpwr_temperature_valid_ = false;
   ESP_LOGV(TAG, "Preparing getpwr sequence for %u declared battery listener(s)",
            static_cast<unsigned>(this->batteries_.size()));
 
@@ -1081,6 +1659,11 @@ void PylontechComponent::send_getpwr_for_address_(uint8_t address) {
   this->active_getpwr_cell_field_ = 0;
   this->active_getpwr_cell_voltage_mv_ = 0;
   this->active_getpwr_cell_temperature_mc_ = 0;
+  this->active_getpwr_cell_voltage_min_mv_ = 0;
+  this->active_getpwr_cell_voltage_max_mv_ = 0;
+  this->active_getpwr_cell_voltage_count_ = 0;
+  this->active_getpwr_cell_voltage_min_index_ = 0;
+  this->active_getpwr_cell_voltage_max_index_ = 0;
   this->active_getpwr_cell_voltage_state_.clear();
   this->active_getpwr_cell_temperature_state_.clear();
   this->getpwr_response_buffer_.clear();
@@ -1091,14 +1674,14 @@ void PylontechComponent::send_getpwr_for_address_(uint8_t address) {
 
   if (address <= 1) {
     ESP_LOGV(TAG, "TX: getpwr (battery %u)", address);
-    this->write_str("getpwr\n");
+    this->write_console_command_("getpwr");
     return;
   }
 
   char command[16];
-  std::snprintf(command, sizeof(command), "getpwr %u\n", address);
+  std::snprintf(command, sizeof(command), "getpwr %u", address);
   ESP_LOGV(TAG, "TX: getpwr %u", address);
-  this->write_str(command);
+  this->write_console_command_(command);
 }
 
 bool PylontechComponent::start_stat_sequence_() {
@@ -1137,14 +1720,14 @@ void PylontechComponent::send_stat_for_address_(uint8_t address) {
 
   if (this->is_slave_mode() || address <= 1) {
     ESP_LOGV(TAG, "TX: stat (battery %u)", address);
-    this->write_str("stat\n");
+    this->write_console_command_("stat");
     return;
   }
 
   char command[16];
-  std::snprintf(command, sizeof(command), "stat %u\n", address);
+  std::snprintf(command, sizeof(command), "stat %u", address);
   ESP_LOGV(TAG, "TX: stat %u", address);
-  this->write_str(command);
+  this->write_console_command_(command);
 }
 
 bool PylontechComponent::start_slow_sequence_() {
@@ -1209,6 +1792,9 @@ bool PylontechComponent::start_bat_sequence_() {
 void PylontechComponent::send_bat_for_address_(uint8_t address) {
   this->active_bat_address_ = address;
   this->begin_diagnostic_command_("BAT", address);
+  this->active_bat_cell_current_min_ma_ = 0;
+  this->active_bat_cell_current_max_ma_ = 0;
+  this->active_bat_cell_current_count_ = 0;
   this->bat_response_buffer_.clear();
   this->bat_response_truncated_ = false;
   if (this->wants_bat_response_(address)) {
@@ -1217,14 +1803,14 @@ void PylontechComponent::send_bat_for_address_(uint8_t address) {
 
   if (this->is_slave_mode() || address <= 1) {
     ESP_LOGV(TAG, "TX: bat (battery %u)", address);
-    this->write_str("bat\n");
+    this->write_console_command_("bat");
     return;
   }
 
   char command[16];
-  std::snprintf(command, sizeof(command), "bat %u\n", address);
+  std::snprintf(command, sizeof(command), "bat %u", address);
   ESP_LOGV(TAG, "TX: bat %u", address);
-  this->write_str(command);
+  this->write_console_command_(command);
 }
 
 bool PylontechComponent::start_soh_sequence_() {
@@ -1260,14 +1846,14 @@ void PylontechComponent::send_soh_for_address_(uint8_t address) {
 
   if (this->is_slave_mode() || address <= 1) {
     ESP_LOGV(TAG, "TX: soh (battery %u)", address);
-    this->write_str("soh\n");
+    this->write_console_command_("soh");
     return;
   }
 
   char command[16];
-  std::snprintf(command, sizeof(command), "soh %u\n", address);
+  std::snprintf(command, sizeof(command), "soh %u", address);
   ESP_LOGV(TAG, "TX: soh %u", address);
-  this->write_str(command);
+  this->write_console_command_(command);
 }
 
 bool PylontechComponent::has_battery_address_(uint8_t address) const {
@@ -1293,9 +1879,13 @@ uint8_t PylontechComponent::next_battery_address_(uint8_t after) const {
 }
 
 void PylontechComponent::clear_info_context_() {
+  const bool timed_out = this->active_info_address_ != 0;
   ESP_LOGV(TAG, "Info sequence complete");
   this->cancel_timeout("send_next_info");
   this->timeout_diagnostic_command_();
+  if (timed_out)
+    this->start_timeout_cooldown_();
+  this->info_busy_until_ms_ = 0;
   this->active_info_address_ = 0;
   this->next_info_address_ = 0;
   this->info_response_buffer_.clear();
@@ -1309,40 +1899,14 @@ void PylontechComponent::loop() {
   uint16_t bytes_read = 0;
 
   while (this->available() > 0 && bytes_read < PYLONTECH_MAX_BYTES_PER_LOOP) {
-    // Keep one slot free so a burst cannot wrap the ring and overwrite unread lines.
-    // Remaining bytes stay in the UART RX buffer and are consumed on the next loop.
-    const uint8_t next_write = (this->buffer_index_write_ + 1) % PYLONTECH_NUM_BUFFERS;
-    if (next_write == this->buffer_index_read_ && this->buffer_[this->buffer_index_write_].empty()) {
-      if (this->diagnostics_enabled_ && !this->uart_queue_full_latched_) {
-        this->uart_queue_full_latched_ = true;
-        this->diagnostic_uart_queue_full_count_++;
-        this->publish_sensor_if_changed(this->uart_queue_full_count_sensor_,
-                                        this->diagnostic_uart_queue_full_count_);
-      }
-      break;
-    }
-    if (this->diagnostics_enabled_) {
-      this->uart_queue_full_latched_ = false;
-    }
     if (this->read_byte(&data)) {
       bytes_read++;
-      if (this->active_info_address_ != 0) {
-        this->process_info_byte_(data);
-        continue;
-      }
-
-      this->buffer_[this->buffer_index_write_] += static_cast<char>(data);
-      if (data == ASCII_LF ||
-          this->buffer_[this->buffer_index_write_].length() >= PYLONTECH_MAX_LINE_LENGTH) {
-        ESP_LOGVV(TAG, "RX line buffered (%u bytes): %s",
-                  static_cast<unsigned>(this->buffer_[this->buffer_index_write_].length()),
-                  this->buffer_[this->buffer_index_write_].c_str());
-        this->buffer_index_write_ = (this->buffer_index_write_ + 1) % PYLONTECH_NUM_BUFFERS;
-        this->buffer_[this->buffer_index_write_].clear();
-        this->update_uart_queue_diagnostics_();
-      }
+      this->push_rx_staging_byte_(data);
     }
   }
+
+  this->publish_rx_staging_used_();
+  this->drain_rx_staging_();
 
   uint8_t queue_depth = (this->buffer_index_write_ + PYLONTECH_NUM_BUFFERS - this->buffer_index_read_) %
                         PYLONTECH_NUM_BUFFERS;
@@ -1350,43 +1914,85 @@ void PylontechComponent::loop() {
   uint8_t processed = 0;
   while (this->buffer_index_read_ != this->buffer_index_write_ && processed < process_limit) {
     const auto &queued_line = this->buffer_[this->buffer_index_read_];
-    std::string line(queued_line.data(), queued_line.size());
-    this->process_line_(line);
+    this->process_line_(queued_line);
     this->buffer_[this->buffer_index_read_].clear();
     this->buffer_index_read_ = (this->buffer_index_read_ + 1) % PYLONTECH_NUM_BUFFERS;
     processed++;
   }
 }
 
-void PylontechComponent::process_line_(std::string &line) {
-  std::string current;
-  auto dispatch_record = [this](const std::string &raw_record) {
-    size_t first = raw_record.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) {
+void PylontechComponent::process_line_(const PylontechBuffer &line) {
+  auto dispatch_record = [this](const char *data, size_t length) {
+    size_t first = 0;
+    while (first < length && (data[first] == ' ' || data[first] == '\t' || data[first] == '\r' || data[first] == '\n')) {
+      first++;
+    }
+    if (first >= length) {
       return;
     }
-    size_t last = raw_record.find_last_not_of(" \t\r\n");
-    this->dispatch_line_(raw_record.substr(first, last - first + 1));
+    size_t last = length;
+    while (last > first && (data[last - 1] == ' ' || data[last - 1] == '\t' || data[last - 1] == '\r' || data[last - 1] == '\n')) {
+      last--;
+    }
+    this->dispatch_line_(std::string(data + first, last - first));
   };
 
-  for (char c : line) {
+  size_t start = 0;
+  for (size_t i = 0; i < line.size(); i++) {
+    const char c = line[i];
     if (c == '\r' || c == '\n') {
-      if (!current.empty()) {
-        dispatch_record(current);
+      if (i > start) {
+        dispatch_record(line.data() + start, i - start);
       }
-      current.clear();
-    } else {
-      current += c;
+      start = i + 1;
     }
   }
-  dispatch_record(current);
+  if (start < line.size()) {
+    dispatch_record(line.data() + start, line.size() - start);
+  }
 }
 
 void PylontechComponent::dispatch_line_(const std::string &line) {
   ESP_LOGV(TAG, "RX: %s", line.c_str());
+  if (this->process_console_control_line_(line)) {
+    return;
+  }
   this->append_response_capture_line_(line);
   if (line.find("Unknown command") != std::string::npos) {
-    this->fail_diagnostic_command_("Unknown command");
+    char error[128];
+    std::string rejected;
+    const bool pwrsys_rejected = this->response_capture_command_ == "pwrsys" && this->pending_pwr_after_pwrsys_;
+    if (this->expected_echo_rejected_(line, &rejected)) {
+      char rejected_hex[64];
+      char expected_hex[64];
+      format_ascii_hex(rejected, rejected_hex, sizeof(rejected_hex));
+      format_ascii_hex(this->expected_command_echo_, expected_hex, sizeof(expected_hex));
+      ESP_LOGW(TAG, "Unknown command echo: rejected='%s' len=%u hex=%s expected='%s' len=%u hex=%s", rejected.c_str(),
+               static_cast<unsigned>(rejected.size()), rejected_hex, this->expected_command_echo_.c_str(),
+               static_cast<unsigned>(this->expected_command_echo_.size()), expected_hex);
+      std::snprintf(error, sizeof(error), "Unknown command: '%s' expected '%s'", rejected.c_str(),
+                    this->expected_command_echo_.c_str());
+    } else if (this->diagnostic_active_command_ != nullptr && this->diagnostic_active_address_ > 0) {
+      std::snprintf(error, sizeof(error), "Unknown command: %s %u", this->diagnostic_active_command_,
+                    this->diagnostic_active_address_);
+    } else if (this->diagnostic_active_command_ != nullptr) {
+      std::snprintf(error, sizeof(error), "Unknown command: %s", this->diagnostic_active_command_);
+    } else if (!this->response_capture_command_.empty()) {
+      std::snprintf(error, sizeof(error), "Unknown command: %s", this->response_capture_command_.c_str());
+    } else {
+      std::snprintf(error, sizeof(error), "Unknown command");
+    }
+    this->fail_diagnostic_command_(error);
+    if (pwrsys_rejected) {
+      if (this->has_observed_role_ && this->observed_role_ == PYLONTECH_ROLE_MASTER) {
+        ESP_LOGW(TAG, "PWRSYS rejected on an observed master; queuing login debug recovery");
+        this->schedule_pwrsys_login_debug_recovery_("unknown command");
+      } else {
+        ESP_LOGV(TAG, "PWRSYS rejected before role confirmation; probing PWR to classify role");
+        this->schedule_pwr_probe_after_pwrsys_failure_("unknown command");
+      }
+      return;
+    }
   }
 
   if (this->process_info_line_(line)) {
@@ -1438,6 +2044,7 @@ void PylontechComponent::dispatch_line_(const std::string &line) {
 
   if (processing_fast_power && this->looks_like_slave_power_line_(line)) {
     this->observe_role_(PYLONTECH_ROLE_SLAVE);
+    this->process_slave_power_line_(line);
     return;
   }
 
@@ -1449,6 +2056,7 @@ void PylontechComponent::dispatch_line_(const std::string &line) {
   if (processing_fast_power) {
     this->observe_role_(PYLONTECH_ROLE_MASTER);
   }
+  this->update_pwr_aggregates_(power_line);
 
   bool published = false;
   for (auto *battery : this->batteries_) {
@@ -1564,24 +2172,28 @@ bool PylontechComponent::process_system_line_(const std::string &line) {
   }
   if (key == "System Volt") {
     float voltage = this->extract_int_(value) / 1000.0f;
+    this->latest_system_voltage_v_ = voltage;
     ESP_LOGV(TAG, "Parsed pwrsys field: system_voltage=%.3fV", voltage);
     publish_sensor_if_changed(this->system_voltage_sensor_, voltage);
     return true;
   }
   if (key == "System Curr") {
     float current = this->extract_int_(value) / 1000.0f;
+    this->latest_system_current_a_ = current;
     ESP_LOGV(TAG, "Parsed pwrsys field: system_current=%.3fA", current);
     publish_sensor_if_changed(this->system_current_sensor_, current);
     return true;
   }
   if (key == "System RC") {
     float rc = this->extract_int_(value) / 1000.0f;
+    this->latest_system_rc_ah_ = rc;
     ESP_LOGV(TAG, "Parsed pwrsys field: system_rc=%.3fAh", rc);
     publish_sensor_if_changed(this->system_rc_sensor_, rc);
     return true;
   }
   if (key == "System FCC") {
     float fcc = this->extract_int_(value) / 1000.0f;
+    this->latest_system_fcc_ah_ = fcc;
     ESP_LOGV(TAG, "Parsed pwrsys field: system_fcc=%.3fAh", fcc);
     publish_sensor_if_changed(this->system_fcc_sensor_, fcc);
     return true;
@@ -1689,6 +2301,9 @@ bool PylontechComponent::process_info_byte_(uint8_t data) {
     }
 
     ESP_LOGV(TAG, "INFO RX line parser v4 battery %u: %s", this->active_info_address_, line.c_str());
+    if (this->process_console_control_line_(line)) {
+      return true;
+    }
     if (line == "Command completed successfully") {
       uint8_t completed_address = this->active_info_address_;
       this->complete_diagnostic_command_("INFO", completed_address);
@@ -1698,12 +2313,13 @@ bool PylontechComponent::process_info_byte_(uint8_t data) {
       if (this->next_info_address_ != 0) {
         uint8_t next_address = this->next_info_address_;
         this->next_info_address_ = this->next_battery_address_(next_address);
-        this->set_timeout("send_next_info", 250,
-                          [this, next_address]() { this->send_info_for_address_(next_address); });
+        this->defer_until_prompt_([this, next_address]() { this->send_info_for_address_(next_address); });
       } else {
-        this->cancel_timeout("clear_info_context");
-        this->info_busy_until_ms_ = 0;
-        this->clear_info_context_();
+        this->defer_until_prompt_([this]() {
+          this->cancel_timeout("clear_info_context");
+          this->info_busy_until_ms_ = 0;
+          this->clear_info_context_();
+        });
       }
       return true;
     }
@@ -1811,6 +2427,18 @@ bool PylontechComponent::process_info_line_(const std::string &line) {
   return true;
 }
 
+bool PylontechComponent::expected_echo_rejected_(const std::string &line, std::string *rejected) const {
+  size_t quote_start = line.find('\'');
+  size_t quote_end = quote_start == std::string::npos ? std::string::npos : line.find('\'', quote_start + 1);
+  if (quote_start == std::string::npos || quote_end == std::string::npos) {
+    return false;
+  }
+  if (rejected != nullptr) {
+    *rejected = line.substr(quote_start + 1, quote_end - quote_start - 1);
+  }
+  return !this->expected_command_echo_.empty();
+}
+
 bool PylontechComponent::process_getpwr_line_(const std::string &line) {
   if (this->active_getpwr_address_ == 0) {
     return false;
@@ -1841,6 +2469,19 @@ bool PylontechComponent::process_getpwr_line_(const std::string &line) {
       this->publish_getpwr_tail_from_response_();
     }
     this->publish_getpwr_response_();
+    if (this->active_getpwr_cell_voltage_count_ >= 2) {
+      this->publish_getpwr_cell_voltage_delta_(
+          (this->active_getpwr_cell_voltage_max_mv_ - this->active_getpwr_cell_voltage_min_mv_) / 1000.0f);
+    }
+    for (auto *battery : this->batteries_) {
+      if (battery != nullptr && battery->address() == completed_address &&
+          this->active_getpwr_cell_voltage_count_ > 0) {
+        battery->publish_getpwr_cell_extrema(this->active_getpwr_cell_voltage_min_mv_ / 1000.0f,
+                                             this->active_getpwr_cell_voltage_min_index_,
+                                             this->active_getpwr_cell_voltage_max_mv_ / 1000.0f,
+                                             this->active_getpwr_cell_voltage_max_index_);
+      }
+    }
     ESP_LOGV(TAG, "Getpwr response complete for battery %u", completed_address);
     this->active_getpwr_address_ = 0;
     this->active_getpwr_cell_ = 0;
@@ -1857,11 +2498,47 @@ bool PylontechComponent::process_getpwr_line_(const std::string &line) {
       uint8_t next_address = this->next_getpwr_address_;
       this->next_getpwr_address_ = this->next_battery_address_(next_address);
       ESP_LOGV(TAG, "GETPWR sequence next battery: completed=%u next=%u", completed_address, next_address);
-      this->set_timeout("send_next_getpwr", 250, [this, next_address]() { this->send_getpwr_for_address_(next_address); });
+      this->defer_until_prompt_([this, next_address]() { this->send_getpwr_for_address_(next_address); });
     } else {
-      this->cancel_timeout("clear_getpwr_context");
-      this->getpwr_busy_until_ms_ = 0;
-      this->clear_getpwr_context_();
+      if (this->system_getpwr_extrema_valid_) {
+        this->publish_sensor_if_changed(this->system_cell_voltage_min_sensor_,
+                                        this->system_getpwr_cell_voltage_min_mv_ / 1000.0f);
+        this->publish_sensor_if_changed(this->system_cell_voltage_max_sensor_,
+                                        this->system_getpwr_cell_voltage_max_mv_ / 1000.0f);
+        this->publish_sensor_if_changed(this->system_cell_voltage_delta_sensor_,
+                                        (this->system_getpwr_cell_voltage_max_mv_ -
+                                         this->system_getpwr_cell_voltage_min_mv_) / 1000.0f);
+        this->publish_sensor_if_changed(this->system_cell_voltage_min_battery_sensor_,
+                                        this->system_getpwr_voltage_min_battery_);
+        this->publish_sensor_if_changed(this->system_cell_voltage_max_battery_sensor_,
+                                        this->system_getpwr_voltage_max_battery_);
+        this->publish_sensor_if_changed(this->system_cell_voltage_min_index_sensor_,
+                                        this->system_getpwr_voltage_min_cell_);
+        this->publish_sensor_if_changed(this->system_cell_voltage_max_index_sensor_,
+                                        this->system_getpwr_voltage_max_cell_);
+      }
+      if (this->system_getpwr_temperature_valid_) {
+        this->publish_sensor_if_changed(this->system_cell_temperature_min_sensor_,
+                                        this->system_getpwr_cell_temperature_min_mc_ / 1000.0f);
+        this->publish_sensor_if_changed(this->system_cell_temperature_max_sensor_,
+                                        this->system_getpwr_cell_temperature_max_mc_ / 1000.0f);
+        this->publish_sensor_if_changed(this->system_cell_temperature_delta_sensor_,
+                                        (this->system_getpwr_cell_temperature_max_mc_ -
+                                         this->system_getpwr_cell_temperature_min_mc_) / 1000.0f);
+        this->publish_sensor_if_changed(this->system_cell_temperature_min_battery_sensor_,
+                                        this->system_getpwr_temperature_min_battery_);
+        this->publish_sensor_if_changed(this->system_cell_temperature_max_battery_sensor_,
+                                        this->system_getpwr_temperature_max_battery_);
+        this->publish_sensor_if_changed(this->system_cell_temperature_min_index_sensor_,
+                                        this->system_getpwr_temperature_min_cell_);
+        this->publish_sensor_if_changed(this->system_cell_temperature_max_index_sensor_,
+                                        this->system_getpwr_temperature_max_cell_);
+      }
+      this->defer_until_prompt_([this]() {
+        this->cancel_timeout("clear_getpwr_context");
+        this->getpwr_busy_until_ms_ = 0;
+        this->clear_getpwr_context_();
+      });
     }
     return true;
   }
@@ -1882,6 +2559,46 @@ bool PylontechComponent::process_getpwr_line_(const std::string &line) {
       return;
     }
     this->active_getpwr_cell_++;
+    if (this->active_getpwr_cell_voltage_count_ == 0) {
+      this->active_getpwr_cell_voltage_min_mv_ = voltage_mv;
+      this->active_getpwr_cell_voltage_max_mv_ = voltage_mv;
+      this->active_getpwr_cell_voltage_min_index_ = this->active_getpwr_cell_;
+      this->active_getpwr_cell_voltage_max_index_ = this->active_getpwr_cell_;
+    } else {
+      if (voltage_mv < this->active_getpwr_cell_voltage_min_mv_) {
+        this->active_getpwr_cell_voltage_min_mv_ = voltage_mv;
+        this->active_getpwr_cell_voltage_min_index_ = this->active_getpwr_cell_;
+      }
+      if (voltage_mv > this->active_getpwr_cell_voltage_max_mv_) {
+        this->active_getpwr_cell_voltage_max_mv_ = voltage_mv;
+        this->active_getpwr_cell_voltage_max_index_ = this->active_getpwr_cell_;
+      }
+    }
+    this->active_getpwr_cell_voltage_count_++;
+    if (!this->system_getpwr_extrema_valid_ || voltage_mv < this->system_getpwr_cell_voltage_min_mv_) {
+      this->system_getpwr_cell_voltage_min_mv_ = voltage_mv;
+      this->system_getpwr_voltage_min_battery_ = this->active_getpwr_address_;
+      this->system_getpwr_voltage_min_cell_ = this->active_getpwr_cell_;
+    }
+    if (!this->system_getpwr_extrema_valid_ || voltage_mv > this->system_getpwr_cell_voltage_max_mv_) {
+      this->system_getpwr_cell_voltage_max_mv_ = voltage_mv;
+      this->system_getpwr_voltage_max_battery_ = this->active_getpwr_address_;
+      this->system_getpwr_voltage_max_cell_ = this->active_getpwr_cell_;
+    }
+    this->system_getpwr_extrema_valid_ = true;
+    if (temperature_mc > 0) {
+      if (!this->system_getpwr_temperature_valid_ || temperature_mc < this->system_getpwr_cell_temperature_min_mc_) {
+        this->system_getpwr_cell_temperature_min_mc_ = temperature_mc;
+        this->system_getpwr_temperature_min_battery_ = this->active_getpwr_address_;
+        this->system_getpwr_temperature_min_cell_ = this->active_getpwr_cell_;
+      }
+      if (!this->system_getpwr_temperature_valid_ || temperature_mc > this->system_getpwr_cell_temperature_max_mc_) {
+        this->system_getpwr_cell_temperature_max_mc_ = temperature_mc;
+        this->system_getpwr_temperature_max_battery_ = this->active_getpwr_address_;
+        this->system_getpwr_temperature_max_cell_ = this->active_getpwr_cell_;
+      }
+      this->system_getpwr_temperature_valid_ = true;
+    }
     ESP_LOGV(TAG, "Parsed getpwr cell: battery=%u cell=%u voltage=%.3fV temperature=%.1fC states=%s/%s",
              this->active_getpwr_address_, this->active_getpwr_cell_, voltage_mv / 1000.0f,
              temperature_mc / 1000.0f, voltage_state.c_str(), temperature_state.c_str());
@@ -2013,11 +2730,13 @@ bool PylontechComponent::process_stat_line_(const std::string &line) {
       uint8_t next_address = this->next_stat_address_;
       this->next_stat_address_ = this->next_battery_address_(next_address);
       ESP_LOGV(TAG, "STAT sequence next battery: completed=%u next=%u", completed_address, next_address);
-      this->set_timeout("send_next_stat", 250, [this, next_address]() { this->send_stat_for_address_(next_address); });
+      this->defer_until_prompt_([this, next_address]() { this->send_stat_for_address_(next_address); });
     } else {
-      this->cancel_timeout("clear_stat_context");
-      this->stat_busy_until_ms_ = 0;
-      this->clear_stat_context_();
+      this->defer_until_prompt_([this]() {
+        this->cancel_timeout("clear_stat_context");
+        this->stat_busy_until_ms_ = 0;
+        this->clear_stat_context_();
+      });
     }
     return true;
   }
@@ -2152,17 +2871,23 @@ bool PylontechComponent::process_bat_line_(const std::string &line) {
     uint8_t completed_address = this->active_bat_address_;
     this->complete_diagnostic_command_("BAT", completed_address);
     this->publish_bat_response_();
+    if (this->active_bat_cell_current_count_ >= 2) {
+      this->publish_bat_cell_current_delta_(
+          this->active_bat_cell_current_max_ma_ - this->active_bat_cell_current_min_ma_);
+    }
     ESP_LOGV(TAG, "Bat response complete for battery %u", completed_address);
     this->active_bat_address_ = 0;
     if (this->next_bat_address_ != 0) {
       uint8_t next_address = this->next_bat_address_;
       this->next_bat_address_ = this->next_battery_address_(next_address);
       ESP_LOGV(TAG, "BAT sequence next battery: completed=%u next=%u", completed_address, next_address);
-      this->set_timeout("send_next_bat", 250, [this, next_address]() { this->send_bat_for_address_(next_address); });
+      this->defer_until_prompt_([this, next_address]() { this->send_bat_for_address_(next_address); });
     } else {
-      this->cancel_timeout("clear_bat_context");
-      this->bat_busy_until_ms_ = 0;
-      this->clear_bat_context_();
+      this->defer_until_prompt_([this]() {
+        this->cancel_timeout("clear_bat_context");
+        this->bat_busy_until_ms_ = 0;
+        this->clear_bat_context_();
+      });
     }
     return true;
   }
@@ -2207,6 +2932,16 @@ bool PylontechComponent::process_bat_line_(const std::string &line) {
   }
 
   uint8_t cell = static_cast<uint8_t>(row_index + 1);
+  if (this->active_bat_cell_current_count_ == 0) {
+    this->active_bat_cell_current_min_ma_ = current_ma;
+    this->active_bat_cell_current_max_ma_ = current_ma;
+  } else {
+    if (current_ma < this->active_bat_cell_current_min_ma_)
+      this->active_bat_cell_current_min_ma_ = current_ma;
+    if (current_ma > this->active_bat_cell_current_max_ma_)
+      this->active_bat_cell_current_max_ma_ = current_ma;
+  }
+  this->active_bat_cell_current_count_++;
   ESP_LOGV(TAG,
            "Parsed bat cell: battery=%u cell=%u voltage=%.3fV current=%dmA temperature=%.1fC soc=%d%% "
            "coulomb=%dmAh states=%s/%s bal=%s",
@@ -2264,11 +2999,13 @@ bool PylontechComponent::process_soh_line_(const std::string &line) {
       uint8_t next_address = this->next_soh_address_;
       this->next_soh_address_ = this->next_battery_address_(next_address);
       ESP_LOGV(TAG, "SOH sequence next battery: completed=%u next=%u", completed_address, next_address);
-      this->set_timeout("send_next_soh", 250, [this, next_address]() { this->send_soh_for_address_(next_address); });
+      this->defer_until_prompt_([this, next_address]() { this->send_soh_for_address_(next_address); });
     } else {
-      this->cancel_timeout("clear_soh_context");
-      this->soh_busy_until_ms_ = 0;
-      this->clear_soh_context_();
+      this->defer_until_prompt_([this]() {
+        this->cancel_timeout("clear_soh_context");
+        this->soh_busy_until_ms_ = 0;
+        this->clear_soh_context_();
+      });
     }
   }
   return true;
@@ -2279,6 +3016,11 @@ bool PylontechComponent::process_slave_power_line_(const std::string &line) {
   std::string value;
   if (!this->extract_key_value_(line, &key, &value)) {
     return false;
+  }
+  for (auto *battery : this->batteries_) {
+    if (battery != nullptr && battery->address() == 1) {
+      battery->mark_seen();
+    }
   }
 
   if (key == "Voltage") {
@@ -2337,6 +3079,7 @@ bool PylontechComponent::process_slave_power_line_(const std::string &line) {
   }
   if (key == "Basic Status") {
     ESP_LOGV(TAG, "Parsed slave pwr field: basic_status=%s", value.c_str());
+    this->publish_system_status_from_power_state_(value);
     this->publish_slave_text_(&PylontechBattery::publish_base_state, value);
     return true;
   }
@@ -2515,6 +3258,7 @@ void PylontechComponent::publish_getpwr_summary_(int voltage_mv, int current_ma,
                                                  const std::string &voltage_state,
                                                  const std::string &current_state,
                                                  const std::string &temperature_state) {
+  this->publish_system_status_from_power_state_(base_state);
   bool published = false;
   for (auto *battery : this->batteries_) {
     if (battery != nullptr && battery->address() == this->active_getpwr_address_) {
@@ -2541,6 +3285,22 @@ void PylontechComponent::publish_getpwr_tail_(int tail_1_value, int tail_2_value
   if (!published) {
     ESP_LOGV(TAG, "Parsed getpwr tail, but no sensor block is declared with battery: %u",
              this->active_getpwr_address_);
+  }
+}
+
+void PylontechComponent::publish_getpwr_cell_voltage_delta_(float value) {
+  for (auto *battery : this->batteries_) {
+    if (battery != nullptr && battery->address() == this->active_getpwr_address_) {
+      battery->publish_getpwr_cell_voltage_delta(value);
+    }
+  }
+}
+
+void PylontechComponent::publish_bat_cell_current_delta_(float value) {
+  for (auto *battery : this->batteries_) {
+    if (battery != nullptr && battery->address() == this->active_bat_address_) {
+      battery->publish_bat_cell_current_delta(value);
+    }
   }
 }
 
@@ -2892,8 +3652,12 @@ void PylontechComponent::publish_getpwr_tail_from_response_() {
 }
 
 void PylontechComponent::clear_getpwr_context_() {
+  const bool timed_out = this->active_getpwr_address_ != 0;
   ESP_LOGV(TAG, "Getpwr sequence complete");
   this->timeout_diagnostic_command_();
+  if (timed_out)
+    this->start_timeout_cooldown_();
+  this->getpwr_busy_until_ms_ = 0;
   this->active_getpwr_address_ = 0;
   this->next_getpwr_address_ = 0;
   this->active_getpwr_cell_ = 0;
@@ -2912,18 +3676,26 @@ void PylontechComponent::clear_getpwr_context_() {
 }
 
 void PylontechComponent::clear_stat_context_() {
+  const bool timed_out = this->active_stat_address_ != 0;
   ESP_LOGV(TAG, "Stat sequence complete");
   this->timeout_diagnostic_command_();
+  if (timed_out)
+    this->start_timeout_cooldown_();
+  this->stat_busy_until_ms_ = 0;
   this->active_stat_address_ = 0;
   this->next_stat_address_ = 0;
   this->stat_response_buffer_.clear();
   this->stat_response_truncated_ = false;
-  if (this->pending_bat_after_stat_ && !this->command_busy_()) {
+  if (timed_out && this->pending_bat_after_stat_) {
+    this->pending_bat_request_ = true;
+  } else if (this->pending_bat_after_stat_ && !this->command_busy_()) {
     this->pending_bat_after_stat_ = false;
     this->start_bat_sequence_();
     return;
   }
-  if (this->pending_soh_after_stat_ && !this->command_busy_()) {
+  if (timed_out && this->pending_soh_after_stat_) {
+    this->pending_soh_request_ = true;
+  } else if (this->pending_soh_after_stat_ && !this->command_busy_()) {
     this->pending_soh_after_stat_ = false;
     this->start_soh_sequence_();
     return;
@@ -2938,13 +3710,19 @@ void PylontechComponent::clear_stat_context_() {
 }
 
 void PylontechComponent::clear_bat_context_() {
+  const bool timed_out = this->active_bat_address_ != 0;
   ESP_LOGV(TAG, "Bat sequence complete");
   this->timeout_diagnostic_command_();
+  if (timed_out)
+    this->start_timeout_cooldown_();
+  this->bat_busy_until_ms_ = 0;
   this->active_bat_address_ = 0;
   this->next_bat_address_ = 0;
   this->bat_response_buffer_.clear();
   this->bat_response_truncated_ = false;
-  if (this->pending_soh_after_bat_ && !this->command_busy_()) {
+  if (timed_out && this->pending_soh_after_bat_) {
+    this->pending_soh_request_ = true;
+  } else if (this->pending_soh_after_bat_ && !this->command_busy_()) {
     this->pending_soh_after_bat_ = false;
     this->start_soh_sequence_();
     return;
@@ -2958,8 +3736,12 @@ void PylontechComponent::clear_bat_context_() {
 }
 
 void PylontechComponent::clear_soh_context_() {
+  const bool timed_out = this->active_soh_address_ != 0;
   ESP_LOGV(TAG, "Soh sequence complete");
   this->timeout_diagnostic_command_();
+  if (timed_out)
+    this->start_timeout_cooldown_();
+  this->soh_busy_until_ms_ = 0;
   this->active_soh_address_ = 0;
   this->next_soh_address_ = 0;
   this->soh_response_buffer_.clear();
@@ -3066,7 +3848,9 @@ bool PylontechComponent::command_busy_() const {
   const uint32_t now = millis();
   return deadline_pending(now, this->info_busy_until_ms_) || deadline_pending(now, this->getpwr_busy_until_ms_) ||
          deadline_pending(now, this->stat_busy_until_ms_) || deadline_pending(now, this->bat_busy_until_ms_) ||
-         deadline_pending(now, this->soh_busy_until_ms_) || !this->response_capture_command_.empty() ||
+         deadline_pending(now, this->soh_busy_until_ms_) || deadline_pending(now, this->command_cooldown_until_ms_) ||
+         !this->response_capture_command_.empty() || this->waiting_for_prompt_ ||
+         this->pending_tx_command_active_ ||
          this->pending_pwr_after_pwrsys_ || this->pending_getpwr_after_pwr_ || this->login_debug_active_ ||
          this->us2000b_initialization_active_;
 }
@@ -3093,6 +3877,13 @@ void PylontechComponent::log_response_chunks_(const char *prefix, uint8_t addres
 void PylontechComponent::start_response_capture_(const char *command) {
   this->cancel_timeout("response_capture_timeout");
   this->response_capture_command_ = command;
+  if (std::strcmp(command, "pwr") == 0) {
+    this->reset_pwr_aggregates_();
+    for (auto *battery : this->batteries_) {
+      if (battery != nullptr)
+        battery->begin_presence_cycle();
+    }
+  }
   this->begin_diagnostic_command_(std::strcmp(command, "pwrsys") == 0 ? "PWRSYS" : "PWR", 0);
   this->set_timeout("response_capture_timeout", 3000, [this]() {
     this->clear_response_capture_("timeout");
@@ -3105,8 +3896,12 @@ void PylontechComponent::clear_response_capture_(const char *reason) {
   }
   bool timed_out = std::strcmp(reason, "timeout") == 0;
   bool fast_command = this->response_capture_command_ == "pwrsys" || this->response_capture_command_ == "pwr";
+  const bool timed_out_pwrsys = timed_out && this->response_capture_command_ == "pwrsys" &&
+                                this->pending_pwr_after_pwrsys_;
+  const bool pwr_command = this->response_capture_command_ == "pwr";
   if (timed_out) {
     this->timeout_diagnostic_command_();
+    this->start_timeout_cooldown_();
   } else {
     this->fail_diagnostic_command_(reason);
   }
@@ -3123,10 +3918,74 @@ void PylontechComponent::clear_response_capture_(const char *reason) {
       this->pending_login_debug_ = true;
     }
   }
+  if (pwr_command) {
+    for (auto *battery : this->batteries_) {
+      if (battery != nullptr)
+        battery->finish_presence_cycle();
+    }
+  }
   this->response_capture_command_.clear();
+  this->expected_command_echo_.clear();
+  this->received_command_echo_.clear();
   this->pending_pwr_after_pwrsys_ = false;
+  if (timed_out_pwrsys) {
+    this->schedule_pwr_probe_after_pwrsys_failure_("timeout");
+    return;
+  }
   this->pending_getpwr_after_pwr_ = false;
   this->process_pending_requests_();
+}
+
+void PylontechComponent::schedule_pwrsys_login_debug_recovery_(const char *reason) {
+  this->cancel_timeout("response_capture_timeout");
+  this->cancel_timeout("send_pwr_after_pwrsys_timeout");
+  this->cancel_timeout("login_debug_after_pwrsys_reject");
+  this->response_capture_command_.clear();
+  this->expected_command_echo_.clear();
+  this->received_command_echo_.clear();
+  this->pending_pwr_after_pwrsys_ = false;
+  this->pending_getpwr_after_pwr_ = false;
+
+  const bool cooldown_elapsed = !this->login_debug_recovery_has_run_ ||
+                                static_cast<uint32_t>(millis() - this->last_login_debug_recovery_ms_) >=
+                                    this->login_debug_recovery_interval_;
+  if (!this->enable_login_debug_recovery_ || !cooldown_elapsed) {
+    ESP_LOGW(TAG, "PWRSYS %s needs login debug recovery, but automatic recovery is disabled or cooling down", reason);
+    this->schedule_pwr_probe_after_pwrsys_failure_(reason);
+    return;
+  }
+
+  this->pending_pwrsys_retry_after_login_debug_ = true;
+  this->pending_login_debug_ = true;
+  this->set_timeout("login_debug_after_pwrsys_reject", this->command_gap_ms_, [this]() {
+    if (this->command_busy_()) {
+      this->process_pending_requests_();
+      return;
+    }
+    this->pending_login_debug_ = false;
+    this->start_login_debug_();
+  });
+}
+
+void PylontechComponent::schedule_pwr_probe_after_pwrsys_failure_(const char *reason) {
+  this->cancel_timeout("response_capture_timeout");
+  this->cancel_timeout("send_pwr_after_pwrsys_timeout");
+  this->response_capture_command_.clear();
+  this->expected_command_echo_.clear();
+  this->received_command_echo_.clear();
+  this->pending_pwr_after_pwrsys_ = false;
+
+  this->set_timeout("send_pwr_after_pwrsys_timeout", this->command_gap_ms_, [this, reason]() {
+    if (!this->response_capture_command_.empty() || this->login_debug_active_ ||
+        this->us2000b_initialization_active_) {
+      ESP_LOGV(TAG, "PWRSYS %s probe delayed because the console is busy", reason);
+      this->schedule_pwr_probe_after_pwrsys_failure_(reason);
+      return;
+    }
+    ESP_LOGV(TAG, "PWRSYS %s; probing PWR to classify role", reason);
+    this->start_response_capture_("pwr");
+    this->write_console_command_("pwr");
+  });
 }
 
 void PylontechComponent::append_response_capture_line_(const std::string &line) {
@@ -3137,29 +3996,36 @@ void PylontechComponent::append_response_capture_line_(const std::string &line) 
   if (line == "Command completed successfully") {
     const bool completed_pwrsys = this->response_capture_command_ == "pwrsys";
     const bool completed_pwr = this->response_capture_command_ == "pwr";
+    if (completed_pwrsys)
+      this->update_system_derived_();
     this->complete_diagnostic_command_(completed_pwrsys ? "PWRSYS" : "PWR", 0);
     if (completed_pwr) {
+      this->publish_pwr_aggregates_();
       this->fast_command_failures_ = 0;
       this->on_fast_command_success_();
+      for (auto *battery : this->batteries_) {
+        if (battery != nullptr)
+          battery->finish_presence_cycle();
+      }
     }
     this->cancel_timeout("response_capture_timeout");
     this->response_capture_command_.clear();
     if (completed_pwrsys && this->pending_pwr_after_pwrsys_) {
       this->pending_pwr_after_pwrsys_ = false;
-      this->set_timeout("send_pwr_after_pwrsys_complete", 250, [this]() {
+      this->defer_until_prompt_([this]() {
         ESP_LOGV(TAG, "TX: pwr");
         this->start_response_capture_("pwr");
-        this->write_str("pwr\n");
+        this->write_console_command_("pwr");
       });
     } else if (completed_pwr && this->pending_getpwr_after_pwr_) {
       this->pending_getpwr_after_pwr_ = false;
-      this->set_timeout("send_getpwr_after_pwr_complete", 250, [this]() {
+      this->defer_until_prompt_([this]() {
         if (!this->command_busy_()) {
           this->start_getpwr_sequence_();
         }
       });
     } else {
-      this->process_pending_requests_();
+      this->defer_until_prompt_([this]() { this->process_pending_requests_(); });
     }
   }
 }
@@ -3253,3 +4119,8 @@ void PylontechUS2000BInitializationButton::press_action() {
 
 }  // namespace pylontech
 }  // namespace esphome
+
+
+
+
+

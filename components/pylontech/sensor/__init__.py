@@ -12,6 +12,7 @@ from esphome.const import (
     DEVICE_CLASS_VOLTAGE,
     ENTITY_CATEGORY_DIAGNOSTIC,
     STATE_CLASS_MEASUREMENT,
+    STATE_CLASS_TOTAL_INCREASING,
     UNIT_AMPERE,
     UNIT_CELSIUS,
     UNIT_PERCENT,
@@ -68,10 +69,21 @@ CONF_CELL_TEMPERATURES = "cell_temperatures"
 CONF_GETPWR_VOLTAGE = "getpwr_voltage"
 CONF_GETPWR_CURRENT = "getpwr_current"
 CONF_GETPWR_TEMPERATURE = "getpwr_temperature"
-CONF_GETPWR_RESIDUAL_CAPACITY = "getpwr_residual_capacity"
-CONF_GETPWR_RESIDUAL_MA = "getpwr_residual_ma"
+CONF_GETPWR_REMAINING_CAPACITY = "getpwr_remaining_capacity"
 CONF_GETPWR_TAIL_1 = "getpwr_tail_1"
 CONF_GETPWR_TAIL_2 = "getpwr_tail_2"
+CONF_GETPWR_CELL_VOLTAGE_DELTA = "getpwr_cell_voltage_delta"
+CONF_GETPWR_CELL_VOLTAGE_MIN = "getpwr_cell_voltage_min"
+CONF_GETPWR_CELL_VOLTAGE_MAX = "getpwr_cell_voltage_max"
+CONF_GETPWR_CELL_VOLTAGE_MIN_INDEX = "getpwr_cell_voltage_min_index"
+CONF_GETPWR_CELL_VOLTAGE_MAX_INDEX = "getpwr_cell_voltage_max_index"
+CONF_POWER = "power"
+CONF_MISSING_CAPACITY = "missing_capacity"
+CONF_REMAINING_ENERGY = "remaining_energy"
+CONF_MISSING_ENERGY = "missing_energy"
+CONF_CHARGE_TIME_SECONDS = "charge_time_seconds"
+CONF_DISCHARGE_TIME_SECONDS = "discharge_time_seconds"
+CONF_BAT_CELL_CURRENT_DELTA = "bat_cell_current_delta"
 # Compatibility aliases for early test YAMLs.
 CONF_GETPWR_UNKNOWN = "getpwr_unknown"
 CONF_GETPWR_CYCLE = "getpwr_cycle"
@@ -86,68 +98,110 @@ CONF_CONSECUTIVE_FAILURES = "consecutive_failures"
 CONF_TIMEOUT_COUNT = "timeout_count"
 CONF_UART_QUEUE_HIGH_WATERMARK = "uart_queue_high_watermark"
 CONF_UART_QUEUE_FULL_COUNT = "uart_queue_full_count"
+CONF_RX_STAGING_BUFFER_USED = "rx_staging_buffer_used"
+CONF_RX_STAGING_BUFFER_HIGH_WATERMARK = "rx_staging_buffer_high_watermark"
+CONF_RX_STAGING_BUFFER_OVERFLOW_COUNT = "rx_staging_buffer_overflow_count"
+CONF_SYSTEM_POWER = "system_power"
+CONF_SYSTEM_MISSING_CAPACITY = "system_missing_capacity"
+CONF_SYSTEM_REMAINING_ENERGY = "system_remaining_energy"
+CONF_SYSTEM_MISSING_ENERGY = "system_missing_energy"
+CONF_SYSTEM_CHARGE_TIME_SECONDS = "system_charge_time_seconds"
+CONF_SYSTEM_DISCHARGE_TIME_SECONDS = "system_discharge_time_seconds"
+CONF_PACK_VOLTAGE_DELTA = "pack_voltage_delta"
+CONF_PACK_CURRENT_DELTA = "pack_current_delta"
+CONF_PACK_SOC_DELTA = "pack_soc_delta"
+CONF_PACK_VOLTAGE_MIN_BATTERY = "pack_voltage_min_battery"
+CONF_PACK_VOLTAGE_MAX_BATTERY = "pack_voltage_max_battery"
+CONF_PACK_CURRENT_MIN_BATTERY = "pack_current_min_battery"
+CONF_PACK_CURRENT_MAX_BATTERY = "pack_current_max_battery"
+CONF_PACK_SOC_MIN_BATTERY = "pack_soc_min_battery"
+CONF_PACK_SOC_MAX_BATTERY = "pack_soc_max_battery"
+CONF_PACK_TEMPERATURE_MIN = "pack_temperature_min"
+CONF_PACK_TEMPERATURE_MAX = "pack_temperature_max"
+CONF_PACK_TEMPERATURE_AVERAGE = "pack_temperature_average"
+CONF_PACK_TEMPERATURE_DELTA = "pack_temperature_delta"
+CONF_PACK_TEMPERATURE_MIN_BATTERY = "pack_temperature_min_battery"
+CONF_PACK_TEMPERATURE_MAX_BATTERY = "pack_temperature_max_battery"
+CONF_SYSTEM_CELL_VOLTAGE_MIN = "system_cell_voltage_min"
+CONF_SYSTEM_CELL_VOLTAGE_MAX = "system_cell_voltage_max"
+CONF_SYSTEM_CELL_VOLTAGE_DELTA = "system_cell_voltage_delta"
+CONF_SYSTEM_CELL_VOLTAGE_MIN_BATTERY = "system_cell_voltage_min_battery"
+CONF_SYSTEM_CELL_VOLTAGE_MAX_BATTERY = "system_cell_voltage_max_battery"
+CONF_SYSTEM_CELL_VOLTAGE_MIN_INDEX = "system_cell_voltage_min_index"
+CONF_SYSTEM_CELL_VOLTAGE_MAX_INDEX = "system_cell_voltage_max_index"
+CONF_SYSTEM_CELL_TEMPERATURE_MIN = "system_cell_temperature_min"
+CONF_SYSTEM_CELL_TEMPERATURE_MAX = "system_cell_temperature_max"
+CONF_SYSTEM_CELL_TEMPERATURE_DELTA = "system_cell_temperature_delta"
+CONF_SYSTEM_CELL_TEMPERATURE_MIN_BATTERY = "system_cell_temperature_min_battery"
+CONF_SYSTEM_CELL_TEMPERATURE_MAX_BATTERY = "system_cell_temperature_max_battery"
+CONF_SYSTEM_CELL_TEMPERATURE_MIN_INDEX = "system_cell_temperature_min_index"
+CONF_SYSTEM_CELL_TEMPERATURE_MAX_INDEX = "system_cell_temperature_max_index"
+CONF_BUFFER_INTERNAL_CAPACITY = "buffer_internal_capacity"
+CONF_BUFFER_PSRAM_CAPACITY = "buffer_psram_capacity"
+CONF_BUFFER_TOTAL_CAPACITY = "buffer_total_capacity"
+CONF_TX_DEFERRED_COUNT = "tx_deferred_count"
 
 STAT_SENSOR_FIELDS = {
-    "stat_device_address": (0, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    "stat_device_address": (0, sensor.sensor_schema(accuracy_decimals=0)),
     "stat_data_items": (1, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
     "stat_hisdata_items": (2, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
     "stat_miscdata_items": (51, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_charge_count": (3, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_charge_cnt": (3, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_discharge_count": (4, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_discharge_cnt": (4, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_charge_times": (5, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_status_count": (6, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_status_cnt": (6, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_idle_times": (7, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_coc_times": (8, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_coc2_times": (9, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_doc_times": (10, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_doc2_times": (11, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_coca_times": (12, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_doca_times": (13, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_sc_times": (14, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_bat_ov_times": (15, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_bat_hv_times": (16, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_bat_lv_times": (17, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_bat_uv_times": (18, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_bat_slp_times": (19, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_pwr_ov_times": (20, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_pwr_hv_times": (21, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_pwr_lv_times": (22, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_pwr_uv_times": (23, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_pwr_slp_times": (24, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_cot_times": (25, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_cut_times": (26, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_dot_times": (27, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_dut_times": (28, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_cht_times": (29, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_clt_times": (30, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_dht_times": (31, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_dlt_times": (32, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_shut_times": (33, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_reset_times": (34, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_rv_times": (35, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_input_ov_times": (36, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_soh_times": (37, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_bmicerr_times": (38, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_cycle_times": (39, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    "stat_charge_count": (3, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_charge_cnt": (3, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_discharge_count": (4, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_discharge_cnt": (4, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_charge_times": (5, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_status_count": (6, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_status_cnt": (6, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_idle_times": (7, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_coc_times": (8, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_coc2_times": (9, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_doc_times": (10, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_doc2_times": (11, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_coca_times": (12, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_doca_times": (13, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_sc_times": (14, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_bat_ov_times": (15, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_bat_hv_times": (16, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_bat_lv_times": (17, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_bat_uv_times": (18, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_bat_slp_times": (19, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_pwr_ov_times": (20, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_pwr_hv_times": (21, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_pwr_lv_times": (22, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_pwr_uv_times": (23, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_pwr_slp_times": (24, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_cot_times": (25, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_cut_times": (26, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_dot_times": (27, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_dut_times": (28, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_cht_times": (29, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_clt_times": (30, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_dht_times": (31, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_dlt_times": (32, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_shut_times": (33, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_reset_times": (34, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_rv_times": (35, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_input_ov_times": (36, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_soh_times": (37, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_bmicerr_times": (38, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_cycle_times": (39, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
     "stat_soh": (40, sensor.sensor_schema(unit_of_measurement=UNIT_PERCENT, accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
     "stat_pwr_percent": (41, sensor.sensor_schema(unit_of_measurement=UNIT_PERCENT, accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
     "stat_pwr_coulomb": (42, sensor.sensor_schema(unit_of_measurement="Ah", accuracy_decimals=3, state_class=STATE_CLASS_MEASUREMENT)),
     "stat_dsg_cap": (43, sensor.sensor_schema(unit_of_measurement="Ah", accuracy_decimals=3, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_ht_half_c_count": (44, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_ht_05c_cnt": (44, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_lt_half_c_count": (45, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_lt_05c_cnt": (45, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_ht_count": (46, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_ht_cnt": (46, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_lt_count": (47, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_lt_cnt": (47, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_lv_count": (48, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_lv_cnt": (48, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_lifewarn_times": (49, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
-    "stat_lifealarm_times": (50, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    "stat_ht_half_c_count": (44, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_ht_05c_cnt": (44, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_lt_half_c_count": (45, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_lt_05c_cnt": (45, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_ht_count": (46, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_ht_cnt": (46, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_lt_count": (47, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_lt_cnt": (47, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_lv_count": (48, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_lv_cnt": (48, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_lifewarn_times": (49, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
+    "stat_lifealarm_times": (50, sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_TOTAL_INCREASING)),
 }
 
 SENSORS = {
@@ -334,19 +388,11 @@ SENSORS = {
             state_class=STATE_CLASS_MEASUREMENT,
         ),
     ),
-    CONF_GETPWR_RESIDUAL_CAPACITY: (
-        "set_getpwr_residual_capacity_sensor",
+    CONF_GETPWR_REMAINING_CAPACITY: (
+        "set_getpwr_remaining_capacity_sensor",
         sensor.sensor_schema(
             unit_of_measurement="Ah",
             accuracy_decimals=3,
-            state_class=STATE_CLASS_MEASUREMENT,
-        ),
-    ),
-    CONF_GETPWR_RESIDUAL_MA: (
-        "set_getpwr_residual_ma_sensor",
-        sensor.sensor_schema(
-            unit_of_measurement="mA",
-            accuracy_decimals=0,
             state_class=STATE_CLASS_MEASUREMENT,
         ),
     ),
@@ -375,6 +421,34 @@ SENSORS = {
         "set_getpwr_tail_2_sensor",
         sensor.sensor_schema(
             accuracy_decimals=0,
+            state_class=STATE_CLASS_MEASUREMENT,
+        ),
+    ),
+    CONF_GETPWR_CELL_VOLTAGE_DELTA: (
+        "set_getpwr_cell_voltage_delta_sensor",
+        sensor.sensor_schema(
+            unit_of_measurement=UNIT_VOLT,
+            accuracy_decimals=3,
+            device_class=DEVICE_CLASS_VOLTAGE,
+            state_class=STATE_CLASS_MEASUREMENT,
+        ),
+    ),
+    CONF_GETPWR_CELL_VOLTAGE_MIN: ("set_getpwr_cell_voltage_min_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_VOLT, accuracy_decimals=3, device_class=DEVICE_CLASS_VOLTAGE, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_GETPWR_CELL_VOLTAGE_MAX: ("set_getpwr_cell_voltage_max_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_VOLT, accuracy_decimals=3, device_class=DEVICE_CLASS_VOLTAGE, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_GETPWR_CELL_VOLTAGE_MIN_INDEX: ("set_getpwr_cell_voltage_min_index_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_GETPWR_CELL_VOLTAGE_MAX_INDEX: ("set_getpwr_cell_voltage_max_index_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_POWER: ("set_power_sensor", sensor.sensor_schema(unit_of_measurement="W", accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_MISSING_CAPACITY: ("set_missing_capacity_sensor", sensor.sensor_schema(unit_of_measurement="Ah", accuracy_decimals=3, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_REMAINING_ENERGY: ("set_remaining_energy_sensor", sensor.sensor_schema(unit_of_measurement="Wh", accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_MISSING_ENERGY: ("set_missing_energy_sensor", sensor.sensor_schema(unit_of_measurement="Wh", accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_CHARGE_TIME_SECONDS: ("set_charge_time_seconds_sensor", sensor.sensor_schema(unit_of_measurement="s", accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_DISCHARGE_TIME_SECONDS: ("set_discharge_time_seconds_sensor", sensor.sensor_schema(unit_of_measurement="s", accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_BAT_CELL_CURRENT_DELTA: (
+        "set_bat_cell_current_delta_sensor",
+        sensor.sensor_schema(
+            unit_of_measurement="mA",
+            accuracy_decimals=0,
+            device_class=DEVICE_CLASS_CURRENT,
             state_class=STATE_CLASS_MEASUREMENT,
         ),
     ),
@@ -415,14 +489,96 @@ SYSTEM_SENSORS = {
     CONF_RECOMMEND_DISCHARGE_VOLTAGE: ("set_recommend_discharge_voltage_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_VOLT, accuracy_decimals=3, device_class=DEVICE_CLASS_VOLTAGE, state_class=STATE_CLASS_MEASUREMENT)),
     CONF_RECOMMEND_CHARGE_CURRENT: ("set_recommend_charge_current_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_AMPERE, accuracy_decimals=3, device_class=DEVICE_CLASS_CURRENT, state_class=STATE_CLASS_MEASUREMENT)),
     CONF_RECOMMEND_DISCHARGE_CURRENT: ("set_recommend_discharge_current_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_AMPERE, accuracy_decimals=3, device_class=DEVICE_CLASS_CURRENT, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_POWER: ("set_system_power_sensor", sensor.sensor_schema(unit_of_measurement="W", accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_MISSING_CAPACITY: ("set_system_missing_capacity_sensor", sensor.sensor_schema(unit_of_measurement="Ah", accuracy_decimals=3, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_REMAINING_ENERGY: ("set_system_remaining_energy_sensor", sensor.sensor_schema(unit_of_measurement="Wh", accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_MISSING_ENERGY: ("set_system_missing_energy_sensor", sensor.sensor_schema(unit_of_measurement="Wh", accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_CHARGE_TIME_SECONDS: ("set_system_charge_time_seconds_sensor", sensor.sensor_schema(unit_of_measurement="s", accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_DISCHARGE_TIME_SECONDS: ("set_system_discharge_time_seconds_sensor", sensor.sensor_schema(unit_of_measurement="s", accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_PACK_VOLTAGE_DELTA: ("set_pack_voltage_delta_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_VOLT, accuracy_decimals=3, device_class=DEVICE_CLASS_VOLTAGE, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_PACK_CURRENT_DELTA: ("set_pack_current_delta_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_AMPERE, accuracy_decimals=3, device_class=DEVICE_CLASS_CURRENT, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_PACK_SOC_DELTA: ("set_pack_soc_delta_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_PERCENT, accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_PACK_VOLTAGE_MIN_BATTERY: ("set_pack_voltage_min_battery_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_PACK_VOLTAGE_MAX_BATTERY: ("set_pack_voltage_max_battery_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_PACK_CURRENT_MIN_BATTERY: ("set_pack_current_min_battery_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_PACK_CURRENT_MAX_BATTERY: ("set_pack_current_max_battery_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_PACK_SOC_MIN_BATTERY: ("set_pack_soc_min_battery_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_PACK_SOC_MAX_BATTERY: ("set_pack_soc_max_battery_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_PACK_TEMPERATURE_MIN: ("set_pack_temperature_min_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_CELSIUS, accuracy_decimals=1, device_class=DEVICE_CLASS_TEMPERATURE, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_PACK_TEMPERATURE_MAX: ("set_pack_temperature_max_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_CELSIUS, accuracy_decimals=1, device_class=DEVICE_CLASS_TEMPERATURE, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_PACK_TEMPERATURE_AVERAGE: ("set_pack_temperature_average_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_CELSIUS, accuracy_decimals=1, device_class=DEVICE_CLASS_TEMPERATURE, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_PACK_TEMPERATURE_DELTA: ("set_pack_temperature_delta_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_CELSIUS, accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_PACK_TEMPERATURE_MIN_BATTERY: ("set_pack_temperature_min_battery_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_PACK_TEMPERATURE_MAX_BATTERY: ("set_pack_temperature_max_battery_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_CELL_VOLTAGE_MIN: ("set_system_cell_voltage_min_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_VOLT, accuracy_decimals=3, device_class=DEVICE_CLASS_VOLTAGE, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_CELL_VOLTAGE_MAX: ("set_system_cell_voltage_max_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_VOLT, accuracy_decimals=3, device_class=DEVICE_CLASS_VOLTAGE, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_CELL_VOLTAGE_DELTA: ("set_system_cell_voltage_delta_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_VOLT, accuracy_decimals=3, device_class=DEVICE_CLASS_VOLTAGE, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_CELL_VOLTAGE_MIN_BATTERY: ("set_system_cell_voltage_min_battery_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_CELL_VOLTAGE_MAX_BATTERY: ("set_system_cell_voltage_max_battery_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_CELL_VOLTAGE_MIN_INDEX: ("set_system_cell_voltage_min_index_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_CELL_VOLTAGE_MAX_INDEX: ("set_system_cell_voltage_max_index_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_CELL_TEMPERATURE_MIN: ("set_system_cell_temperature_min_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_CELSIUS, accuracy_decimals=1, device_class=DEVICE_CLASS_TEMPERATURE, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_CELL_TEMPERATURE_MAX: ("set_system_cell_temperature_max_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_CELSIUS, accuracy_decimals=1, device_class=DEVICE_CLASS_TEMPERATURE, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_CELL_TEMPERATURE_DELTA: ("set_system_cell_temperature_delta_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_CELSIUS, accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_CELL_TEMPERATURE_MIN_BATTERY: ("set_system_cell_temperature_min_battery_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_CELL_TEMPERATURE_MAX_BATTERY: ("set_system_cell_temperature_max_battery_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_CELL_TEMPERATURE_MIN_INDEX: ("set_system_cell_temperature_min_index_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_SYSTEM_CELL_TEMPERATURE_MAX_INDEX: ("set_system_cell_temperature_max_index_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
     CONF_RESPONSE_TIME: ("set_response_time_sensor", sensor.sensor_schema(unit_of_measurement="ms", accuracy_decimals=0, entity_category=ENTITY_CATEGORY_DIAGNOSTIC)),
     CONF_CONSECUTIVE_FAILURES: ("set_consecutive_failures_sensor", sensor.sensor_schema(accuracy_decimals=0, entity_category=ENTITY_CATEGORY_DIAGNOSTIC)),
     CONF_TIMEOUT_COUNT: ("set_timeout_count_sensor", sensor.sensor_schema(accuracy_decimals=0, entity_category=ENTITY_CATEGORY_DIAGNOSTIC)),
     CONF_UART_QUEUE_HIGH_WATERMARK: ("set_uart_queue_high_watermark_sensor", sensor.sensor_schema(accuracy_decimals=0, entity_category=ENTITY_CATEGORY_DIAGNOSTIC)),
     CONF_UART_QUEUE_FULL_COUNT: ("set_uart_queue_full_count_sensor", sensor.sensor_schema(accuracy_decimals=0, entity_category=ENTITY_CATEGORY_DIAGNOSTIC)),
+    CONF_RX_STAGING_BUFFER_USED: ("set_rx_staging_buffer_used_sensor", sensor.sensor_schema(unit_of_measurement="B", accuracy_decimals=0, entity_category=ENTITY_CATEGORY_DIAGNOSTIC)),
+    CONF_RX_STAGING_BUFFER_HIGH_WATERMARK: ("set_rx_staging_buffer_high_watermark_sensor", sensor.sensor_schema(unit_of_measurement="B", accuracy_decimals=0, entity_category=ENTITY_CATEGORY_DIAGNOSTIC)),
+    CONF_RX_STAGING_BUFFER_OVERFLOW_COUNT: ("set_rx_staging_buffer_overflow_count_sensor", sensor.sensor_schema(accuracy_decimals=0, entity_category=ENTITY_CATEGORY_DIAGNOSTIC)),
+    CONF_BUFFER_INTERNAL_CAPACITY: ("set_buffer_internal_capacity_sensor", sensor.sensor_schema(unit_of_measurement="B", accuracy_decimals=0, entity_category=ENTITY_CATEGORY_DIAGNOSTIC)),
+    CONF_BUFFER_PSRAM_CAPACITY: ("set_buffer_psram_capacity_sensor", sensor.sensor_schema(unit_of_measurement="B", accuracy_decimals=0, entity_category=ENTITY_CATEGORY_DIAGNOSTIC)),
+    CONF_BUFFER_TOTAL_CAPACITY: ("set_buffer_total_capacity_sensor", sensor.sensor_schema(unit_of_measurement="B", accuracy_decimals=0, entity_category=ENTITY_CATEGORY_DIAGNOSTIC)),
+    CONF_TX_DEFERRED_COUNT: ("set_tx_deferred_count_sensor", sensor.sensor_schema(accuracy_decimals=0, entity_category=ENTITY_CATEGORY_DIAGNOSTIC)),
 }
 
-CONFIG_SCHEMA = PYLONTECH_COMPONENT_SCHEMA.extend(
+
+def validate_sensor_config(config):
+    has_battery_sensors = (
+        any(key in config for key in SENSORS)
+        or any(key in config for key in STAT_SENSOR_FIELDS)
+        or CONF_CELL_VOLTAGES in config
+        or CONF_CELLS in config
+        or CONF_CELL_TEMPERATURES in config
+        or CONF_BAT_CELL_CURRENTS in config
+        or CONF_BAT_CELL_SOCS in config
+        or CONF_BAT_CELL_COULOMBS in config
+        or CONF_SOH_CELL_COUNTS in config
+    )
+    if has_battery_sensors and CONF_BATTERY not in config:
+        raise cv.Invalid("battery is required when declaring battery sensors")
+
+    setters = {}
+    for key, (setter, _) in SENSORS.items():
+        if key not in config:
+            continue
+        previous = setters.get(setter)
+        if previous is not None:
+            raise cv.Invalid(f"Use either {previous} or {key}, not both")
+        setters[setter] = key
+
+    stat_fields = {}
+    for key, (field, _) in STAT_SENSOR_FIELDS.items():
+        if key not in config:
+            continue
+        previous = stat_fields.get(field)
+        if previous is not None:
+            raise cv.Invalid(f"Use either {previous} or {key}, not both")
+        stat_fields[field] = key
+
+    if CONF_CELL_VOLTAGES in config and CONF_CELLS in config:
+        raise cv.Invalid(f"Use either {CONF_CELL_VOLTAGES} or {CONF_CELLS}, not both")
+
+    return config
+
+
+_BASE_CONFIG_SCHEMA = PYLONTECH_COMPONENT_SCHEMA.extend(
     {
         cv.GenerateID(): cv.declare_id(PylontechBattery),
     }
@@ -510,6 +666,8 @@ CONFIG_SCHEMA = PYLONTECH_COMPONENT_SCHEMA.extend(
     cv.COMPONENT_SCHEMA
 )
 
+CONFIG_SCHEMA = cv.All(_BASE_CONFIG_SCHEMA, validate_sensor_config)
+
 
 async def to_code(config):
     parent = await cg.get_variable(config[CONF_PYLONTECH_ID])
@@ -526,9 +684,6 @@ async def to_code(config):
     )
 
     if has_battery_sensors:
-        if CONF_BATTERY not in config:
-            raise cv.Invalid("battery is required when declaring battery sensors")
-
         battery = await get_or_create_battery(config)
 
         for key, (setter, _) in SENSORS.items():

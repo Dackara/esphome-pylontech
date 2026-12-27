@@ -41,6 +41,7 @@ struct Module {
     battery.set_discharging_allowed_binary_sensor(&discharge);
     battery.set_equalizing_binary_sensor(&equalizing);
     battery.set_voltage_sensor(&voltage);
+    battery.set_soc_sensor(&soc);
     battery.set_charging_power_sensor(&charging_power);
     battery.set_discharging_power_sensor(&discharging_power);
     battery.set_errors_bitmask_sensor(&errors);
@@ -64,7 +65,7 @@ struct Module {
 
   PylontechBattery battery;
   binary_sensor::BinarySensor online, charge, discharge, equalizing;
-  sensor::Sensor voltage, charging_power, discharging_power, errors, capacity, charge_limit, discharge_limit;
+  sensor::Sensor voltage, soc, charging_power, discharging_power, errors, capacity, charge_limit, discharge_limit;
   sensor::Sensor remaining, total_coulomb, vmin, vmax, tmin, tmax, getpwr_vmin, getpwr_tmin, ovp, uvp, trigger;
   sensor::Sensor cycles, soh;
 };
@@ -199,7 +200,7 @@ void test_alarms_and_slave() {
   console.dispatch_line_("1 50000 0 21000 19300 19700 3294 3295 Idle Normal COC Normal 60% "
                          "2026-09-07 00:00:00 Normal Normal - - unknown");
   console.dispatch_line_(COMPLETE);
-  assert(one.errors.state == (1 << 8) && !one.charge.state && !one.discharge.state);
+  assert(one.errors.state == ((1 << 8) | 1) && !one.charge.state && !one.discharge.state);
 
   Console slave;
   Module local(slave, 1);
@@ -221,6 +222,44 @@ void test_alarms_and_slave() {
   slave.dispatch_line_("System Fault: 0x0000");
   slave.dispatch_line_(COMPLETE);
   assert(local.online.state && local.total_coulomb.state == 12.345f && local.errors.state == 0);
+}
+
+void test_unknown_alarm_keeps_responding_module() {
+  Console console;
+  Module one(console, 1);
+  console.pwr();
+  console.dispatch_line_("1 50000 0 21000 19300 19700 3294 3295 Idle - Normal Normal 60%");
+  console.dispatch_line_(COMPLETE);
+  assert(one.online.state && one.errors.state == 1 && one.soc.state == 60);
+  assert(one.charge.has_state() && !one.charge.state);
+  assert(one.discharge.has_state() && !one.discharge.state);
+  console.pwr();
+  console.dispatch_line_("1 50000 0 21000 19300 19700 3294 3295 Idle Normal Normal - 60%");
+  console.dispatch_line_(COMPLETE);
+  assert(one.online.state && one.errors.state == 1 && one.soc.state == 60);
+  assert(!one.charge.state && !one.discharge.state);
+  console.pwr();
+  console.dispatch_line_("1 50000 0 21000 19300 19700 3294 3295 - Normal Normal Normal 60%");
+  console.dispatch_line_(COMPLETE);
+  assert(one.online.state && one.errors.state == 1 && one.soc.state == 60);
+  assert(!one.charge.state && !one.discharge.state);
+  console.pwr();
+  console.dispatch_line_("1 50000 0 21000 19300 19700 3294 3295 Idle High COC unknown 60%");
+  console.dispatch_line_(COMPLETE);
+  assert(one.online.state && one.errors.state == ((1 << 8) | (1 << 1) | 1));
+  assert(!one.charge.state && !one.discharge.state);
+  console.pwr();
+  console.dispatch_line_("1 50000 0 21000 19300 19700 3294 3295 Idle Normal Mystery Normal 60%");
+  console.dispatch_line_(COMPLETE);
+  assert(one.errors.state == 1 && !one.charge.state && !one.discharge.state);
+  console.pwr();
+  console.dispatch_line_(LEGACY);
+  console.dispatch_line_(COMPLETE);
+  assert(one.online.state && one.errors.state == 0 && one.charge.state && one.discharge.state);
+  console.pwr();
+  console.dispatch_line_(COMPLETE);
+  assert(!one.online.state && std::isnan(one.errors.state) && std::isnan(one.voltage.state) && std::isnan(one.soc.state));
+  assert(!one.charge.state && !one.discharge.state);
 }
 
 void test_scheduled_cycle() {
@@ -271,20 +310,24 @@ int main(int argc, char **argv) {
   test_presence_and_info();
   test_index_fallback_and_balance();
   test_alarms_and_slave();
+  test_unknown_alarm_keeps_responding_module();
   test_scheduled_cycle();
   if (argc == 2) {
     const std::string captures = argv[1];
     Console console;
-    Module one(console, 1);
+    Module one(console, 1), two(console, 2), three(console, 3);
     console.pwr();
     replay_capture(captures + "/US2000C/B67.5.0/pwr.txt", console);
     assert(one.online.state && std::isnan(one.vmin.state) && one.errors.state == 0);
+    assert(three.online.state && three.charge.state && three.discharge.state && three.errors.state == 0);
     console.getpwr(1);
     replay_capture(captures + "/US2000C/B67.5.0/getpwr.txt", console);
     assert(one.vmin.state == 1 && one.tmin.state == 11 && one.tmax.state == 6);
     console.pwr();
     replay_capture(captures + "/US5000/B69.26.0.0/pwr.txt", console);
     assert(one.online.state && one.vmin.state == 0 && one.tmax.state == 0 && one.errors.state == 0);
+    assert(two.online.state && two.vmin.state == 0 && two.vmax.state == 1 && two.tmin.state == 8 && two.tmax.state == 0);
+    assert(!three.online.state && std::isnan(three.errors.state));
     std::cout << "US2000C and US5000 captures passed\n";
   }
   std::cout << "Pylontech console regression tests passed\n";

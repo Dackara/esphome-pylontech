@@ -39,10 +39,10 @@ This page describes the 26 inputs currently required by `bms_combine.yaml` when 
 
 - `battery_capacity` parses the number immediately preceding `AH` in `Specification`; `48V/100AH` therefore publishes `100 Ah` for a US5000.
 - Each index keeps the PWR identifier as reported, including zero. The fallback uses the existing 1-based GETPWR row number. For temperature it identifies the cell row, with the physical probe identifier available only from PWR. An index stays unavailable until a source provides it.
-- `charging_allowed` and `discharging_allowed` are not copies of the current `Charge` or `Dischg` activity. They use active voltage, current, temperature and alarm states. An ambiguous alarm blocks both directions.
+- `charging_allowed` and `discharging_allowed` are not copies of the current `Charge` or `Dischg` activity. They use active voltage, current, temperature and alarm states. An ambiguous alarm or missing essential status on a responding module sets bit 0 (General Alarm), preserves other recognized bits and blocks both directions on the first publication. An absent module retains unavailable measurements. Optional columns absent on legacy firmware are not by themselves an alarm.
 - The unindexed PWR table does not expose separate CFET and DFET ON/OFF bits. The permission entities are conservative proxies, not direct MOSFET measurements.
 - `cell_ovp`, `cell_uvp` and `balance_trigger_voltage` are YamBMS parameters. Live minimum, maximum or GETPWR cell delta values are not substitutes for them.
-- `errors_bitmask` translates only identifiable active states. The contactor bit is not produced because no equivalent PWR signal has been demonstrated.
+- `errors_bitmask` translates identifiable active states and flags unknown essential status through bit 0. The contactor bit is not produced because no equivalent PWR signal has been demonstrated.
 
 Enable `enable_info`, `enable_getpwr`, `enable_stat` and `enable_bat` for the module data. Configure the three thresholds through YamBMS variables. When a module returns after a failed PWR cycle, enabled polling refreshes its measurements.
 

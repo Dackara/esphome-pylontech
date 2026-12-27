@@ -39,10 +39,10 @@ Cette page décrit les 26 entrées actuellement exigées par `bms_combine.yaml` 
 
 - `battery_capacity` lit le nombre placé devant `AH` dans `Specification`. `48V/100AH` publie donc bien `100 Ah` sur une US5000.
 - Chaque index conserve l’identifiant PWR tel que transmis, y compris zéro. Le repli utilise le numéro de ligne GETPWR existant, à partir de 1. Pour la température, il identifie la ligne cellule. Seul PWR donne l’identifiant de la sonde physique. L’index reste indisponible tant qu’aucune source ne le fournit.
-- `charging_allowed` et `discharging_allowed` ne copient pas l'activité `Charge` ou `Dischg`. Ils sont calculés depuis les états actifs de tension, courant, température et alarme. Une alarme ambiguë bloque les deux sens.
+- `charging_allowed` et `discharging_allowed` ne copient pas l'activité `Charge` ou `Dischg`. Ils sont calculés depuis les états actifs de tension, courant, température et alarme. Une alarme ambiguë ou un état essentiel manquant sur un module répondant lève le bit 0 (alarme générale), conserve les autres bits reconnus et bloque les deux sens dès la première publication. Un module absent garde des mesures indisponibles. L’absence de colonnes optionnelles sur un firmware ancien n’est pas à elle seule une alarme.
 - Le tableau PWR non indexé ne fournit pas deux bits ON/OFF séparés pour CFET et DFET. Les autorisations sont donc des indicateurs conservateurs, pas des mesures directes des MOSFET.
 - `cell_ovp`, `cell_uvp` et `balance_trigger_voltage` sont des paramètres YamBMS. Ils ne doivent pas être remplacés par la tension minimale, la tension maximale ou le delta instantané GETPWR.
-- `errors_bitmask` traduit seulement les états actifs identifiables. Le bit contacteur n'est pas produit faute de signal PWR équivalent démontré.
+- `errors_bitmask` traduit les états actifs identifiables et indique les états essentiels inconnus par le bit 0. Le bit contacteur n'est pas produit faute de signal PWR équivalent démontré.
 
 Activer `enable_info`, `enable_getpwr`, `enable_stat` et `enable_bat` pour les données du module. Renseigner les trois seuils dans les variables YamBMS. Au retour d’un module après un échec PWR, les lectures activées rafraîchissent ses mesures.
 

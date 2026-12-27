@@ -956,18 +956,16 @@ void PylontechBattery::set_getpwr_extrema_indices(int voltage_min, int voltage_m
 
 void PylontechBattery::publish_operating_permissions(const PylontechPowerLine &line) const {
   bool unclassified_alarm_status;
-  const uint16_t errors = errors_from_power_line(line, unclassified_alarm_status);
+  uint16_t errors = errors_from_power_line(line, unclassified_alarm_status);
   const bool core_states_available =
-      alarm_status_available(line.voltage_state) && alarm_status_available(line.current_state) &&
-      alarm_status_available(line.temperature_state);
-  if (errors == 0 && (!core_states_available || unclassified_alarm_status)) {
-    this->publish_sensor_if_changed(this->errors_bitmask_sensor_, NAN);
-    for (auto *sensor : {this->charging_allowed_binary_sensor_, this->discharging_allowed_binary_sensor_}) {
-      if (sensor != nullptr && sensor->has_state())
-        publish_binary_if_changed(sensor, false);
-    }
-    return;
-  }
+      alarm_status_available(line.base_state) && alarm_status_available(line.voltage_state) &&
+      alarm_status_available(line.current_state) && alarm_status_available(line.temperature_state);
+  // A responding module with incomplete or unclassified alarm status must remain
+  // in YamBMS SoC aggregation. Keep all recognized bits and raise General Alarm,
+  // rather than publishing an unavailable bitmask that excludes the module.
+  // Optional fields absent on legacy firmware are not required core states.
+  if (!core_states_available || unclassified_alarm_status)
+    errors |= 1U << 0;
   bool charging_allowed = true;
   bool discharging_allowed = true;
 

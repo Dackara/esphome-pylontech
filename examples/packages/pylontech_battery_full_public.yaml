@@ -20,13 +20,10 @@ sensor:
     # Configuration inputs, not values read from the console protocol.
     cell_ovp:
       name: ${prefix} Cell OVP
-      configured_value: 3.650
     cell_uvp:
       name: ${prefix} Cell UVP
-      configured_value: 2.800
     balance_trigger_voltage:
       name: ${prefix} Balance Trigger Voltage
-      configured_value: 0.030
     temperature:
       name: ${prefix} Temperature
     temperature_low:
@@ -50,7 +47,7 @@ sensor:
     battery_capacity:
       name: ${prefix} Battery Capacity
     total_coulomb:
-      name: ${prefix} Total Coulomb
+      name: "${prefix} Remaining Capacity (PWR)"
     missing_capacity:
       name: ${prefix} Missing Capacity
     remaining_energy:

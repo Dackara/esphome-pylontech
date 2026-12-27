@@ -158,13 +158,10 @@ sensor:
     # Configuration inputs, not values read from the console protocol.
     cell_ovp:
       name: "Pylontech Battery 1 Cell OVP"
-      configured_value: 3.650
     cell_uvp:
       name: "Pylontech Battery 1 Cell UVP"
-      configured_value: 2.800
     balance_trigger_voltage:
       name: "Pylontech Battery 1 Balance Trigger Voltage"
-      configured_value: 0.030
     temperature:
       name: "Pylontech Battery 1 Temperature"
     temperature_low:
@@ -188,7 +185,7 @@ sensor:
     battery_capacity:
       name: "Pylontech Battery 1 Battery Capacity"
     total_coulomb:
-      name: "Pylontech Battery 1 Total Coulomb"
+      name: "Pylontech Battery 1 Remaining Capacity (PWR)"
     missing_capacity:
       name: "Pylontech Battery 1 Missing Capacity"
     remaining_energy:

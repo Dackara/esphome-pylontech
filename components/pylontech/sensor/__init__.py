@@ -512,6 +512,7 @@ SENSORS = {
     ),
 }
 
+# Keep accepting legacy YAML values without publishing them as BMS data.
 CONFIGURED_VOLTAGE_SENSORS = {
     CONF_CELL_OVP: (
         "set_cell_ovp_sensor",
@@ -519,8 +520,7 @@ CONFIGURED_VOLTAGE_SENSORS = {
             unit_of_measurement=UNIT_VOLT,
             accuracy_decimals=3,
             device_class=DEVICE_CLASS_VOLTAGE,
-            state_class=STATE_CLASS_MEASUREMENT,
-        ).extend({cv.Required(CONF_CONFIGURED_VALUE): cv.float_range(min=2.0, max=5.0)}),
+        ).extend({cv.Optional(CONF_CONFIGURED_VALUE): cv.float_range(min=2.0, max=5.0)}),
     ),
     CONF_CELL_UVP: (
         "set_cell_uvp_sensor",
@@ -528,8 +528,7 @@ CONFIGURED_VOLTAGE_SENSORS = {
             unit_of_measurement=UNIT_VOLT,
             accuracy_decimals=3,
             device_class=DEVICE_CLASS_VOLTAGE,
-            state_class=STATE_CLASS_MEASUREMENT,
-        ).extend({cv.Required(CONF_CONFIGURED_VALUE): cv.float_range(min=1.0, max=4.0)}),
+        ).extend({cv.Optional(CONF_CONFIGURED_VALUE): cv.float_range(min=1.0, max=4.0)}),
     ),
     CONF_BALANCE_TRIGGER_VOLTAGE: (
         "set_balance_trigger_voltage_sensor",
@@ -537,8 +536,7 @@ CONFIGURED_VOLTAGE_SENSORS = {
             unit_of_measurement=UNIT_VOLT,
             accuracy_decimals=3,
             device_class=DEVICE_CLASS_VOLTAGE,
-            state_class=STATE_CLASS_MEASUREMENT,
-        ).extend({cv.Required(CONF_CONFIGURED_VALUE): cv.float_range(min=0.001, max=1.0)}),
+        ).extend({cv.Optional(CONF_CONFIGURED_VALUE): cv.float_range(min=0.001, max=1.0)}),
     ),
 }
 
@@ -648,12 +646,6 @@ def validate_sensor_config(config):
 
     if CONF_CELL_VOLTAGES in config and CONF_CELLS in config:
         raise cv.Invalid(f"Use either {CONF_CELL_VOLTAGES} or {CONF_CELLS}, not both")
-
-    if CONF_CELL_OVP in config and CONF_CELL_UVP in config:
-        ovp = config[CONF_CELL_OVP][CONF_CONFIGURED_VALUE]
-        uvp = config[CONF_CELL_UVP][CONF_CONFIGURED_VALUE]
-        if uvp >= ovp:
-            raise cv.Invalid("cell_uvp configured_value must be lower than cell_ovp configured_value")
 
     return config
 
@@ -777,11 +769,7 @@ async def to_code(config):
         for key, (setter, _) in CONFIGURED_VOLTAGE_SENSORS.items():
             if key in config:
                 sens = await sensor.new_sensor(config[key])
-                cg.add(
-                    getattr(battery, setter)(
-                        sens, config[key][CONF_CONFIGURED_VALUE]
-                    )
-                )
+                cg.add(getattr(battery, setter)(sens))
 
         for key, (field, _) in STAT_SENSOR_FIELDS.items():
             if key in config:

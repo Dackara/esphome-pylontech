@@ -22,15 +22,15 @@ This page describes the 26 inputs currently required by `bms_combine.yaml` when 
 | `max_discharge_current` | Is added only while discharging is allowed. | `max_discharge_current` | Native INFO |
 | `min_cell_voltage` | Becomes the group minimum when applicable. | `cell_voltage_low` | Native PWR |
 | `max_cell_voltage` | Becomes the group maximum when applicable. | `cell_voltage_high` | Native PWR |
-| `min_voltage_cell` | Identifies the minimum-voltage cell. | `cell_voltage_low_index` or `getpwr_cell_voltage_min_index` | Firmware-dependent native data |
-| `max_voltage_cell` | Identifies the maximum-voltage cell. | `cell_voltage_high_index` or `getpwr_cell_voltage_max_index` | Firmware-dependent native data |
+| `min_voltage_cell` | Identifies the minimum-voltage cell. | `cell_voltage_low_index` | PWR, then GETPWR |
+| `max_voltage_cell` | Identifies the maximum-voltage cell. | `cell_voltage_high_index` | PWR, then GETPWR |
 | `min_temperature` | Becomes the group minimum temperature. | `temperature_low` | Native PWR |
 | `max_temperature` | Becomes the group maximum temperature. | `temperature_high` | Native PWR |
-| `min_temperature_sensor` | Identifies the source of the minimum temperature. | `temperature_low_index` or `getpwr_cell_temperature_min_index` | Firmware-dependent native data |
-| `max_temperature_sensor` | Identifies the source of the maximum temperature. | `temperature_high_index` or `getpwr_cell_temperature_max_index` | Firmware-dependent native data |
-| `cell_ovp` | High threshold used by automatic charge limiting. | `cell_ovp` | Configured value |
-| `cell_uvp` | Low threshold used by automatic discharge limiting. | `cell_uvp` | Configured value |
-| `balance_trigger_voltage` | Cell delta used by automatic charge-voltage logic. | `balance_trigger_voltage` | Configured value |
+| `min_temperature_sensor` | Identifies the source of the minimum temperature. | `temperature_low_index` | PWR, then GETPWR |
+| `max_temperature_sensor` | Identifies the source of the maximum temperature. | `temperature_high_index` | PWR, then GETPWR |
+| `cell_ovp` | High threshold used by automatic charge limiting. | `cell_ovp` (unavailable) | YamBMS variable |
+| `cell_uvp` | Low threshold used by automatic discharge limiting. | `cell_uvp` (unavailable) | YamBMS variable |
+| `balance_trigger_voltage` | Cell delta used by automatic charge-voltage logic. | `balance_trigger_voltage` (unavailable) | YamBMS variable |
 | `yambms_errors_bitmask` | ORs active module alarms and forwards them to the inverter. | `errors_bitmask` | Derived from PWR states |
 
 `charging_power` and `discharging_power` are also available, but are not part of the current 26 combination prerequisites.
@@ -38,12 +38,12 @@ This page describes the 26 inputs currently required by `bms_combine.yaml` when 
 ## Important details
 
 - `battery_capacity` parses the number immediately preceding `AH` in `Specification`; `48V/100AH` therefore publishes `100 Ah` for a US5000.
-- Recent PWR formats expose `Tlow.Id`, `Thigh.Id`, `Vlow.Id` and `Vhigh.Id` directly. GETPWR provides fallback indexes for older formats.
+- Each index keeps the PWR identifier as reported, including zero. The fallback uses the existing 1-based GETPWR row number. For temperature it identifies the cell row, with the physical probe identifier available only from PWR. An index stays unavailable until a source provides it.
 - `charging_allowed` and `discharging_allowed` are not copies of the current `Charge` or `Dischg` activity. They use active voltage, current, temperature and alarm states. An ambiguous alarm blocks both directions.
 - The unindexed PWR table does not expose separate CFET and DFET ON/OFF bits. The permission entities are conservative proxies, not direct MOSFET measurements.
 - `cell_ovp`, `cell_uvp` and `balance_trigger_voltage` are YamBMS parameters. Live minimum, maximum or GETPWR cell delta values are not substitutes for them.
 - `errors_bitmask` translates only identifiable active states. The contactor bit is not produced because no equivalent PWR signal has been demonstrated.
 
-Enable at least `enable_info`, `enable_getpwr`, `enable_stat` and `enable_bat` to populate all 26 inputs. A reasonable `info_interval` allows another attempt if startup INFO polling fails.
+Enable `enable_info`, `enable_getpwr`, `enable_stat` and `enable_bat` for the module data. Configure the three thresholds through YamBMS variables. When a module returns after a failed PWR cycle, enabled polling refreshes its measurements.
 
 Verified reference: [YamBMS `bms_combine.yaml`](https://github.com/Sleeper85/esphome-yambms/blob/main/packages/bms/bms_combine.yaml).

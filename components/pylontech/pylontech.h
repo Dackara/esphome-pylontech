@@ -53,10 +53,10 @@ struct PylontechPowerLine {
   int temperature_high_mc{0};
   int voltage_low_mv{0};
   int voltage_high_mv{0};
-  int temperature_low_index{0};
-  int temperature_high_index{0};
-  int voltage_low_index{0};
-  int voltage_high_index{0};
+  int temperature_low_index{-1};
+  int temperature_high_index{-1};
+  int voltage_low_index{-1};
+  int voltage_high_index{-1};
   int soc_percent{0};
   int mos_temperature_mc{0};
   bool has_extrema_indices{false};
@@ -75,7 +75,6 @@ class PylontechBattery : public Component {
  public:
   explicit PylontechBattery(uint8_t address) : address_(address) {}
 
-  void setup() override;
   void dump_config() override;
   uint8_t address() const { return this->address_; }
   void set_publish_only_changes(bool enable) { this->publish_only_changes_ = enable; }
@@ -83,6 +82,8 @@ class PylontechBattery : public Component {
   void begin_presence_cycle() { this->seen_in_presence_cycle_ = false; }
   void mark_seen();
   void finish_presence_cycle();
+  bool finish_presence_cycle(bool completed);
+  bool is_missing() const { return presence_known_ && !present_; }
   void publish_power_line(const PylontechPowerLine &line);
   void publish_voltage(float voltage) const;
   void publish_current(float current) const;
@@ -128,6 +129,12 @@ class PylontechBattery : public Component {
   void publish_stat_response(const std::string &value) const;
   void publish_soh_response(const std::string &value) const;
   void publish_getpwr_summary(int voltage_mv, int current_ma, int temperature_mc, int residual_ma,
+                             const std::string &base_state, const std::string &voltage_state,
+                             const std::string &current_state, const std::string &temperature_state) const {
+    this->publish_getpwr_values(voltage_mv, current_ma, temperature_mc, residual_ma, base_state, voltage_state,
+                                current_state, temperature_state);
+  }
+  void publish_getpwr_values(float voltage_mv, float current_ma, float temperature_mc, float residual_ma,
                               const std::string &base_state, const std::string &voltage_state,
                               const std::string &current_state, const std::string &temperature_state) const;
   void publish_getpwr_tail(int tail_1_value, int tail_2_value) const;
@@ -137,6 +144,8 @@ class PylontechBattery : public Component {
   void publish_getpwr_cell_temperature_extrema(float minimum, uint8_t minimum_cell, float maximum,
                                                uint8_t maximum_cell) const;
   void publish_equalizing(bool equalizing) const;
+  void publish_operating_permissions(const PylontechPowerLine &line) const;
+  void set_getpwr_extrema_indices(int voltage_min, int voltage_max, int temperature_min, int temperature_max);
   void update_time_estimates() const;
   void publish_bat_cell_current_delta(float value) const;
   void publish_stat_cycle_count(float value) const;
@@ -220,17 +229,14 @@ class PylontechBattery : public Component {
   void set_stat_cycle_count_sensor(sensor::Sensor *sensor) { this->stat_cycle_count_sensor_ = sensor; }
   void set_stat_coulomb_sensor(sensor::Sensor *sensor) { this->stat_coulomb_sensor_ = sensor; }
   void set_errors_bitmask_sensor(sensor::Sensor *sensor) { this->errors_bitmask_sensor_ = sensor; }
-  void set_cell_ovp_sensor(sensor::Sensor *sensor, float configured_value) {
+  void set_cell_ovp_sensor(sensor::Sensor *sensor, float = NAN) {
     this->cell_ovp_sensor_ = sensor;
-    this->configured_cell_ovp_ = configured_value;
   }
-  void set_cell_uvp_sensor(sensor::Sensor *sensor, float configured_value) {
+  void set_cell_uvp_sensor(sensor::Sensor *sensor, float = NAN) {
     this->cell_uvp_sensor_ = sensor;
-    this->configured_cell_uvp_ = configured_value;
   }
-  void set_balance_trigger_voltage_sensor(sensor::Sensor *sensor, float configured_value) {
+  void set_balance_trigger_voltage_sensor(sensor::Sensor *sensor, float = NAN) {
     this->balance_trigger_voltage_sensor_ = sensor;
-    this->configured_balance_trigger_voltage_ = configured_value;
   }
   void set_stat_field_sensor(uint8_t field, sensor::Sensor *sensor) {
     if (field < PYLONTECH_STAT_FIELD_COUNT)
@@ -328,12 +334,17 @@ class PylontechBattery : public Component {
 
  protected:
   void publish_sensor_if_changed(sensor::Sensor *sensor, float value) const;
-  void publish_operating_permissions_(const PylontechPowerLine &line) const;
+  void invalidate_measurements_();
+  void publish_extrema_indices_() const;
 
   uint8_t address_;
   bool publish_only_changes_{false};
   bool seen_in_presence_cycle_{false};
-  uint8_t missed_presence_cycles_{0};
+  bool presence_known_{false};
+  bool present_{false};
+  // Voltage min/max, then temperature min/max. Zero is a valid PWR index.
+  int8_t pwr_indices_[4]{-1, -1, -1, -1};
+  int8_t getpwr_indices_[4]{-1, -1, -1, -1};
   binary_sensor::BinarySensor *online_binary_sensor_{nullptr};
   sensor::Sensor *voltage_sensor_{nullptr};
   sensor::Sensor *current_sensor_{nullptr};
@@ -400,9 +411,6 @@ class PylontechBattery : public Component {
   mutable float latest_soc_percent_{NAN};
   mutable float latest_total_coulomb_ah_{NAN};
   mutable float latest_remaining_capacity_ah_{NAN};
-  float configured_cell_ovp_{NAN};
-  float configured_cell_uvp_{NAN};
-  float configured_balance_trigger_voltage_{NAN};
 
   binary_sensor::BinarySensor *equalizing_binary_sensor_{nullptr};
   binary_sensor::BinarySensor *charging_allowed_binary_sensor_{nullptr};
@@ -666,7 +674,7 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   void publish_getpwr_tail_from_response_();
   void publish_stat_number_(void (PylontechBattery::*publisher)(float) const, float value);
   void publish_stat_field_(uint8_t field, float value);
-  void publish_getpwr_summary_(int voltage_mv, int current_ma, int temperature_mc, int residual_ma,
+  void publish_getpwr_summary_(float voltage_mv, float current_ma, float temperature_mc, float residual_ma,
                                const std::string &base_state, const std::string &voltage_state,
                                const std::string &current_state, const std::string &temperature_state);
   void publish_getpwr_tail_(int tail_1_value, int tail_2_value);
@@ -687,6 +695,7 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   void log_response_chunks_(const char *prefix, uint8_t address, const std::string &response) const;
   void start_response_capture_(const char *command);
   void clear_response_capture_(const char *reason);
+  void finish_pwr_presence_(bool completed);
   void schedule_pwrsys_login_debug_recovery_(const char *reason);
   void schedule_pwr_probe_after_pwrsys_failure_(const char *reason);
   void append_response_capture_line_(const std::string &line);
@@ -724,6 +733,7 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   void start_timeout_cooldown_();
   bool has_battery_address_(uint8_t address) const;
   uint8_t next_battery_address_(uint8_t after) const;
+  bool battery_is_missing_(uint8_t address) const;
   bool command_busy_() const;
   bool start_login_debug_();
   bool start_us2000b_initialization_();
@@ -812,6 +822,7 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   uint8_t active_getpwr_cell_field_{0};
   int active_getpwr_cell_voltage_mv_{0};
   int active_getpwr_cell_temperature_mc_{0};
+  bool active_getpwr_cell_has_temperature_{false};
   int active_getpwr_cell_voltage_min_mv_{0};
   int active_getpwr_cell_voltage_max_mv_{0};
   uint8_t active_getpwr_cell_voltage_count_{0};
@@ -871,6 +882,7 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   PylontechBuffer soh_response_buffer_;
   bool soh_response_truncated_{false};
   std::string response_capture_command_;
+  PylontechPowerLine slave_power_states_;
   std::string expected_command_echo_;
   std::string received_command_echo_;
   std::string pending_tx_command_;

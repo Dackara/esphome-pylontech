@@ -1,0 +1,47 @@
+esphome:
+  name: pylontech-validation
+  build_path: ../.esphome/build/pylontech-validation
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+
+external_components:
+  - source:
+      type: local
+      path: ../components
+    components: [pylontech]
+
+uart:
+  id: pylon_uart
+  tx_pin: GPIO17
+  rx_pin: GPIO16
+  baud_rate: 115200
+
+pylontech:
+  id: pylon
+  uart_id: pylon_uart
+  enable_info: true
+  enable_getpwr: true
+  enable_stat: true
+  enable_bat: true
+  publish_only_changes: true
+
+sensor:
+  - platform: pylontech
+    pylontech_id: pylon
+    battery: 4
+    cell_ovp:
+      name: "Legacy YAML Cell OVP"
+      configured_value: 3.65
+
+packages:
+  module_1: !include
+    file: ../examples/packages/pylontech_battery_full_public.yaml
+    vars: {pylontech_id: pylon, battery: 1, prefix: "Module 1"}
+  module_3: !include
+    file: ../examples/packages/pylontech_battery_full_public.yaml
+    vars: {pylontech_id: pylon, battery: 3, prefix: "Module 3"}

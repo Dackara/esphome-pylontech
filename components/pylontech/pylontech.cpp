@@ -3,6 +3,8 @@
 
 #include <cctype>
 #include <algorithm>
+#include <cerrno>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -111,7 +113,8 @@ static void publish_sensor_value(sensor::Sensor *sensor, float value, bool only_
   if (sensor == nullptr) {
     return;
   }
-  if (only_changes && ((std::isnan(sensor->state) && std::isnan(value)) || sensor->state == value)) {
+  if (only_changes && sensor->has_state() &&
+      ((std::isnan(sensor->state) && std::isnan(value)) || sensor->state == value)) {
     return;
   }
   sensor->publish_state(value);
@@ -126,6 +129,32 @@ static bool equals_ignore_case(const std::string &value, const char *expected) {
     }
   }
   return index == value.size() && expected[index] == '\0';
+}
+
+static void publish_binary_if_changed(binary_sensor::BinarySensor *sensor, bool value) {
+  if (sensor != nullptr && (!sensor->has_state() || sensor->state != value))
+    sensor->publish_state(value);
+}
+
+static bool read_console_int(const char *text, int &value) {
+  char *end = nullptr;
+  errno = 0;
+  const long parsed = std::strtol(text, &end, 10);
+  if (end == text || errno == ERANGE || parsed < INT_MIN || parsed > INT_MAX)
+    return false;
+  while (std::isspace(static_cast<unsigned char>(*end)))
+    ++end;
+  if (*end != '\0' && !(*end == '%' && end[1] == '\0') &&
+      !equals_ignore_case(end, "mA") && !equals_ignore_case(end, "mAh") &&
+      !equals_ignore_case(end, "mV") && !equals_ignore_case(end, "mC") && !equals_ignore_case(end, "s"))
+    return false;
+  value = static_cast<int>(parsed);
+  return true;
+}
+
+static float console_number(const std::string &text) {
+  int value;
+  return read_console_int(text.c_str(), value) ? static_cast<float>(value) : NAN;
 }
 
 static bool contains_ignore_case(const std::string &value, const char *needle) {
@@ -188,7 +217,28 @@ static bool state_is_normal(const std::string &state) {
          equals_ignore_case(state, "normal") || equals_ignore_case(state, "ok") ||
          equals_ignore_case(state, "off") || equals_ignore_case(state, "none") ||
          equals_ignore_case(state, "full") || equals_ignore_case(state, "coulfull") || state == "0" ||
-         state == "0x0";
+         (state.size() > 2 && state[0] == '0' && (state[1] == 'x' || state[1] == 'X') &&
+          state.find_first_not_of('0', 2) == std::string::npos);
+}
+
+static bool state_identifies_alarm(const std::string &state) {
+  return equals_ignore_case(state, "ALM") || contains_ignore_case(state, "alarm") ||
+         contains_ignore_case(state, "protect") ||
+         contains_ignore_case(state, "fault") || contains_ignore_case(state, "error") ||
+         contains_ignore_case(state, "warn") || contains_ignore_case(state, "abnormal");
+}
+
+static bool alarm_status_available(const std::string &state) {
+  return !state.empty() && state != "-" && !equals_ignore_case(state, "n/a") &&
+         !equals_ignore_case(state, "unknown");
+}
+
+static bool state_reports_nonzero_mask(const std::string &state) {
+  if (state.size() < 3 || state[0] != '0' || (state[1] != 'x' && state[1] != 'X'))
+    return false;
+  char *end = nullptr;
+  const auto value = std::strtoul(state.c_str() + 2, &end, 16);
+  return value != 0 && (*end == '\0' || std::isspace(static_cast<unsigned char>(*end)));
 }
 
 static bool state_is_high(const std::string &state) {
@@ -289,7 +339,7 @@ static uint16_t errors_from_power_line(const PylontechPowerLine &line) {
       errors |= HIGH_VOLTAGE;
     else if (state_is_low(*state))
       errors |= LOW_VOLTAGE;
-    else
+    else if (state_identifies_alarm(*state))
       errors |= GENERAL_ALARM;
   }
 
@@ -300,11 +350,11 @@ static uint16_t errors_from_power_line(const PylontechPowerLine &line) {
     if (explicit_errors == 0) {
       if (equals_ignore_case(line.current_state, "sc") || contains_ignore_case(line.current_state, "short"))
         errors |= SHORT_CIRCUIT;
-      else if (direction > 0)
+      else if (state_is_high(line.current_state) && direction > 0)
         errors |= HIGH_CHARGE_CURRENT;
-      else if (direction < 0)
+      else if (state_is_high(line.current_state) && direction < 0)
         errors |= HIGH_DISCHARGE_CURRENT;
-      else
+      else if (state_identifies_alarm(line.current_state) || state_is_high(line.current_state))
         errors |= GENERAL_ALARM;
     }
   }
@@ -322,23 +372,22 @@ static uint16_t errors_from_power_line(const PylontechPowerLine &line) {
       errors |= direction > 0 ? HIGH_CHARGE_TEMPERATURE : HIGH_TEMPERATURE;
     else if (state_is_low(*state))
       errors |= direction > 0 ? LOW_CHARGE_TEMPERATURE : LOW_TEMPERATURE;
-    else
+    else if (state_identifies_alarm(*state))
       errors |= GENERAL_ALARM;
   }
 
-  const bool valid_base_state = equals_ignore_case(line.base_state, "charge") ||
-                                equals_ignore_case(line.base_state, "dischg") ||
-                                equals_ignore_case(line.base_state, "idle") ||
-                                equals_ignore_case(line.base_state, "balance");
-  if (!line.base_state.empty() && !valid_base_state) {
-    errors |= GENERAL_ALARM;
-  }
-  if (!state_is_normal(line.system_alarm_state)) {
+  const uint16_t base_errors = explicit_error_bits(line.base_state);
+  errors |= base_errors;
+  if (!state_is_normal(line.system_alarm_state) && !equals_ignore_case(line.system_alarm_state, "unknown")) {
     const uint16_t explicit_errors = explicit_error_bits(line.system_alarm_state);
     errors |= explicit_errors;
-    if (explicit_errors == 0)
+    if (explicit_errors == 0 &&
+        (state_identifies_alarm(line.system_alarm_state) || state_reports_nonzero_mask(line.system_alarm_state) ||
+         state_is_high(line.system_alarm_state) || state_is_low(line.system_alarm_state)))
       errors |= GENERAL_ALARM;
   }
+  if (errors == 0 && state_identifies_alarm(line.base_state))
+    errors |= GENERAL_ALARM;
   return errors;
 }
 
@@ -385,6 +434,9 @@ void PylontechComponent::perform_write_console_command_(const std::string &comma
   this->received_command_echo_.clear();
   this->command_echo_seen_ = false;
   this->command_at_seen_ = false;
+  if (this->response_capture_command_ == command) {
+    this->set_timeout("response_capture_timeout", 3000, [this]() { this->clear_response_capture_("timeout"); });
+  }
   char tx[40];
   std::snprintf(tx, sizeof(tx), "%s\n", command.c_str());
   ESP_LOGD(TAG, "TX command='%s' len=%u", command.c_str(), static_cast<unsigned>(std::strlen(tx)));
@@ -506,9 +558,7 @@ void PylontechComponent::complete_diagnostic_command_(const char *command, uint8
   this->diagnostic_active_address_ = 0;
   this->diagnostic_consecutive_failures_ = 0;
   this->publish_sensor_if_changed(this->consecutive_failures_sensor_, 0);
-  if (this->protocol_online_binary_sensor_ != nullptr && !this->protocol_online_binary_sensor_->state) {
-    this->protocol_online_binary_sensor_->publish_state(true);
-  }
+  publish_binary_if_changed(this->protocol_online_binary_sensor_, true);
 }
 
 void PylontechComponent::timeout_diagnostic_command_() {
@@ -527,10 +577,8 @@ void PylontechComponent::timeout_diagnostic_command_() {
   this->diagnostic_consecutive_failures_++;
   this->publish_sensor_if_changed(this->timeout_count_sensor_, this->diagnostic_timeout_count_);
   this->publish_sensor_if_changed(this->consecutive_failures_sensor_, this->diagnostic_consecutive_failures_);
-  if (this->protocol_online_binary_sensor_ != nullptr && this->diagnostic_consecutive_failures_ >= 3 &&
-      this->protocol_online_binary_sensor_->state) {
-    this->protocol_online_binary_sensor_->publish_state(false);
-  }
+  if (this->diagnostic_consecutive_failures_ >= 3)
+    publish_binary_if_changed(this->protocol_online_binary_sensor_, false);
   this->diagnostic_active_command_ = nullptr;
   this->diagnostic_active_address_ = 0;
 }
@@ -542,10 +590,8 @@ void PylontechComponent::fail_diagnostic_command_(const char *error) {
   publish_text_if_changed(this->last_error_text_sensor_, error);
   this->diagnostic_consecutive_failures_++;
   this->publish_sensor_if_changed(this->consecutive_failures_sensor_, this->diagnostic_consecutive_failures_);
-  if (this->protocol_online_binary_sensor_ != nullptr && this->diagnostic_consecutive_failures_ >= 3 &&
-      this->protocol_online_binary_sensor_->state) {
-    this->protocol_online_binary_sensor_->publish_state(false);
-  }
+  if (this->diagnostic_consecutive_failures_ >= 3)
+    publish_binary_if_changed(this->protocol_online_binary_sensor_, false);
   this->diagnostic_active_command_ = nullptr;
   this->diagnostic_active_address_ = 0;
 }
@@ -800,13 +846,6 @@ void PylontechComponent::update_system_derived_() {
   this->publish_sensor_if_changed(this->system_discharge_time_seconds_sensor_, discharge_seconds);
 }
 
-void PylontechBattery::setup() {
-  this->publish_sensor_if_changed(this->cell_ovp_sensor_, this->configured_cell_ovp_);
-  this->publish_sensor_if_changed(this->cell_uvp_sensor_, this->configured_cell_uvp_);
-  this->publish_sensor_if_changed(this->balance_trigger_voltage_sensor_,
-                                  this->configured_balance_trigger_voltage_);
-}
-
 void PylontechBattery::dump_config() {
   ESP_LOGCONFIG(TAG, "  Battery listener address: %u", this->address_);
   LOG_SENSOR("    ", "Voltage", this->voltage_sensor_);
@@ -833,33 +872,96 @@ void PylontechBattery::dump_config() {
 
 void PylontechBattery::mark_seen() {
   this->seen_in_presence_cycle_ = true;
-  this->missed_presence_cycles_ = 0;
-  if (this->online_binary_sensor_ != nullptr && !this->online_binary_sensor_->state) {
-    this->online_binary_sensor_->publish_state(true);
-  }
 }
 
 void PylontechBattery::finish_presence_cycle() {
-  if (this->seen_in_presence_cycle_) {
-    return;
+  this->finish_presence_cycle(true);
+}
+
+bool PylontechBattery::finish_presence_cycle(bool completed) {
+  const bool was_missing = this->is_missing();
+  const bool present = completed && this->seen_in_presence_cycle_;
+  this->presence_known_ = true;
+  this->present_ = present;
+  publish_binary_if_changed(this->online_binary_sensor_, present);
+  if (!present && (!was_missing || this->seen_in_presence_cycle_)) {
+    this->invalidate_measurements_();
   }
-  if (this->missed_presence_cycles_ < 255) {
-    this->missed_presence_cycles_++;
+  return present && was_missing;
+}
+
+void PylontechBattery::invalidate_measurements_() {
+  this->latest_voltage_v_ = this->latest_current_a_ = this->latest_soc_percent_ = NAN;
+  this->latest_total_coulomb_ah_ = this->latest_remaining_capacity_ah_ = NAN;
+  std::fill_n(this->pwr_indices_, 4, -1);
+  std::fill_n(this->getpwr_indices_, 4, -1);
+  sensor::Sensor *measurements[] = {
+      this->voltage_sensor_, this->current_sensor_, this->power_sensor_, this->charging_power_sensor_,
+      this->discharging_power_sensor_, this->soc_sensor_, this->temperature_sensor_, this->mos_temperature_sensor_,
+      this->cell_voltage_low_sensor_, this->cell_voltage_high_sensor_, this->temperature_low_sensor_,
+      this->cell_voltage_low_index_sensor_, this->cell_voltage_high_index_sensor_,
+      this->temperature_low_index_sensor_, this->temperature_high_index_sensor_,
+      this->temperature_high_sensor_, this->battery_capacity_sensor_, this->max_charge_current_sensor_,
+      this->max_discharge_current_sensor_, this->getpwr_remaining_capacity_sensor_, this->total_coulomb_sensor_,
+      this->getpwr_voltage_sensor_, this->getpwr_current_sensor_, this->getpwr_temperature_sensor_,
+      this->getpwr_cell_voltage_min_sensor_, this->getpwr_cell_voltage_max_sensor_, this->getpwr_cell_voltage_delta_sensor_,
+      this->getpwr_cell_temperature_min_sensor_, this->getpwr_cell_temperature_max_sensor_,
+      this->getpwr_cell_voltage_min_index_sensor_, this->getpwr_cell_voltage_max_index_sensor_,
+      this->getpwr_cell_temperature_min_index_sensor_, this->getpwr_cell_temperature_max_index_sensor_,
+      this->stat_cycle_count_sensor_, this->stat_field_sensors_[39], this->stat_field_sensors_[40],
+      this->errors_bitmask_sensor_, this->remaining_energy_sensor_, this->missing_energy_sensor_,
+      this->missing_capacity_sensor_, this->charge_time_seconds_sensor_, this->discharge_time_seconds_sensor_,
+      this->max_voltage_sensor_, this->charge_times_sensor_, this->charge_sec_sensor_, this->discharge_sec_sensor_,
+      this->getpwr_tail_1_sensor_, this->getpwr_tail_2_sensor_,
+  };
+  for (auto *sensor : measurements) {
+    if (sensor != nullptr && sensor->has_state())
+      publish_sensor_value(sensor, NAN, true);
   }
-  if (this->online_binary_sensor_ != nullptr && this->missed_presence_cycles_ >= 3 &&
-      this->online_binary_sensor_->state) {
-    this->online_binary_sensor_->publish_state(false);
+  for (auto *sensor : {this->charging_allowed_binary_sensor_, this->discharging_allowed_binary_sensor_}) {
+    if (sensor != nullptr && sensor->has_state())
+      publish_binary_if_changed(sensor, false);
   }
-  if (this->missed_presence_cycles_ >= 3) {
-    if (this->charging_allowed_binary_sensor_ != nullptr && this->charging_allowed_binary_sensor_->state)
-      this->charging_allowed_binary_sensor_->publish_state(false);
-    if (this->discharging_allowed_binary_sensor_ != nullptr && this->discharging_allowed_binary_sensor_->state)
-      this->discharging_allowed_binary_sensor_->publish_state(false);
+  if (this->equalizing_binary_sensor_ != nullptr && this->equalizing_binary_sensor_->has_state())
+    this->equalizing_binary_sensor_->invalidate_state();
+}
+
+void PylontechBattery::publish_extrema_indices_() const {
+  sensor::Sensor *sensors[] = {this->cell_voltage_low_index_sensor_, this->cell_voltage_high_index_sensor_,
+                              this->temperature_low_index_sensor_, this->temperature_high_index_sensor_};
+  for (size_t i = 0; i < 4; ++i) {
+    const int index = this->pwr_indices_[i] >= 0 ? this->pwr_indices_[i] : this->getpwr_indices_[i];
+    this->publish_sensor_if_changed(sensors[i], index >= 0 ? static_cast<float>(index) : NAN);
   }
 }
 
-void PylontechBattery::publish_operating_permissions_(const PylontechPowerLine &line) const {
+void PylontechBattery::set_getpwr_extrema_indices(int voltage_min, int voltage_max, int temperature_min,
+                                                int temperature_max) {
+  this->getpwr_indices_[0] = voltage_min;
+  this->getpwr_indices_[1] = voltage_max;
+  this->getpwr_indices_[2] = temperature_min;
+  this->getpwr_indices_[3] = temperature_max;
+  this->publish_extrema_indices_();
+}
+
+void PylontechBattery::publish_operating_permissions(const PylontechPowerLine &line) const {
   const uint16_t errors = errors_from_power_line(line);
+  const bool core_states_available =
+      alarm_status_available(line.voltage_state) && alarm_status_available(line.current_state) &&
+      alarm_status_available(line.temperature_state);
+  const bool unclassified_alarm_status =
+      errors == 0 && (!state_is_normal(line.voltage_state) || !state_is_normal(line.current_state) ||
+                      !state_is_normal(line.temperature_state) || !state_is_normal(line.battery_voltage_state) ||
+                      !state_is_normal(line.battery_temperature_state) || !state_is_normal(line.mos_state) ||
+                      !state_is_normal(line.system_alarm_state));
+  if ((!core_states_available && errors == 0) || unclassified_alarm_status) {
+    this->publish_sensor_if_changed(this->errors_bitmask_sensor_, NAN);
+    for (auto *sensor : {this->charging_allowed_binary_sensor_, this->discharging_allowed_binary_sensor_}) {
+      if (sensor != nullptr && sensor->has_state())
+        publish_binary_if_changed(sensor, false);
+    }
+    return;
+  }
   bool charging_allowed = true;
   bool discharging_allowed = true;
 
@@ -874,20 +976,16 @@ void PylontechBattery::publish_operating_permissions_(const PylontechPowerLine &
 
   // A generic temperature status does not expose separate charge/discharge limits.
   // Blocking both directions is conservative until the BMS reports Normal again.
-  if (!state_is_normal(line.temperature_state) || !state_is_normal(line.battery_temperature_state) ||
-      !state_is_normal(line.mos_state)) {
+  const bool inactive = equals_ignore_case(line.base_state, "sleep") || equals_ignore_case(line.base_state, "off") ||
+                        equals_ignore_case(line.base_state, "shutdown");
+  if (!core_states_available || inactive || !state_is_normal(line.temperature_state) ||
+      !state_is_normal(line.battery_temperature_state) || !state_is_normal(line.mos_state)) {
     charging_allowed = false;
     discharging_allowed = false;
   }
 
-  if (this->charging_allowed_binary_sensor_ != nullptr &&
-      this->charging_allowed_binary_sensor_->state != charging_allowed) {
-    this->charging_allowed_binary_sensor_->publish_state(charging_allowed);
-  }
-  if (this->discharging_allowed_binary_sensor_ != nullptr &&
-      this->discharging_allowed_binary_sensor_->state != discharging_allowed) {
-    this->discharging_allowed_binary_sensor_->publish_state(discharging_allowed);
-  }
+  publish_binary_if_changed(this->charging_allowed_binary_sensor_, charging_allowed);
+  publish_binary_if_changed(this->discharging_allowed_binary_sensor_, discharging_allowed);
   this->publish_sensor_if_changed(this->errors_bitmask_sensor_, errors);
 }
 
@@ -907,16 +1005,13 @@ void PylontechBattery::publish_power_line(const PylontechPowerLine &line) {
   publish_sensor_if_changed(this->temperature_sensor_, line.temperature_mc / 1000.0f);
   publish_sensor_if_changed(this->temperature_low_sensor_, line.temperature_low_mc / 1000.0f);
   publish_sensor_if_changed(this->temperature_high_sensor_, line.temperature_high_mc / 1000.0f);
-  if (line.has_extrema_indices) {
-    publish_sensor_if_changed(this->temperature_low_index_sensor_, line.temperature_low_index);
-    publish_sensor_if_changed(this->temperature_high_index_sensor_, line.temperature_high_index);
-  }
   publish_sensor_if_changed(this->cell_voltage_low_sensor_, line.voltage_low_mv / 1000.0f);
   publish_sensor_if_changed(this->cell_voltage_high_sensor_, line.voltage_high_mv / 1000.0f);
-  if (line.has_extrema_indices) {
-    publish_sensor_if_changed(this->cell_voltage_low_index_sensor_, line.voltage_low_index);
-    publish_sensor_if_changed(this->cell_voltage_high_index_sensor_, line.voltage_high_index);
-  }
+  this->pwr_indices_[0] = line.voltage_low_index;
+  this->pwr_indices_[1] = line.voltage_high_index;
+  this->pwr_indices_[2] = line.temperature_low_index;
+  this->pwr_indices_[3] = line.temperature_high_index;
+  this->publish_extrema_indices_();
   publish_sensor_if_changed(this->soc_sensor_, line.soc_percent);
   this->publish_power((line.voltage_mv / 1000.0f) * (line.current_ma / 1000.0f));
   publish_sensor_if_changed(this->mos_temperature_sensor_,
@@ -930,7 +1025,7 @@ void PylontechBattery::publish_power_line(const PylontechPowerLine &line) {
   publish_text_if_changed(this->battery_temperature_state_text_sensor_, line.battery_temperature_state);
   publish_text_if_changed(this->mos_state_text_sensor_, line.mos_state);
   publish_text_if_changed(this->system_alarm_state_text_sensor_, line.system_alarm_state);
-  this->publish_operating_permissions_(line);
+  this->publish_operating_permissions(line);
   this->update_time_estimates();
 }
 
@@ -1145,7 +1240,7 @@ void PylontechBattery::publish_stat_field(uint8_t field, float value) const {
     publish_sensor_if_changed(this->stat_field_sensors_[field], value);
 }
 
-void PylontechBattery::publish_getpwr_summary(int voltage_mv, int current_ma, int temperature_mc, int residual_ma,
+void PylontechBattery::publish_getpwr_values(float voltage_mv, float current_ma, float temperature_mc, float residual_ma,
                                               const std::string &base_state, const std::string &voltage_state,
                                               const std::string &current_state,
                                               const std::string &temperature_state) const {
@@ -1203,15 +1298,13 @@ void PylontechBattery::publish_getpwr_cell_temperature_extrema(float minimum, ui
 }
 
 void PylontechBattery::publish_equalizing(bool equalizing) const {
-  if (this->equalizing_binary_sensor_ != nullptr &&
-      (!this->equalizing_binary_sensor_->has_state() || this->equalizing_binary_sensor_->state != equalizing))
-    this->equalizing_binary_sensor_->publish_state(equalizing);
+  publish_binary_if_changed(this->equalizing_binary_sensor_, equalizing);
 }
 
 void PylontechBattery::update_time_estimates() const {
   if (std::isnan(this->latest_current_a_)) {
-    publish_sensor_if_changed(this->charge_time_seconds_sensor_, 0);
-    publish_sensor_if_changed(this->discharge_time_seconds_sensor_, 0);
+    publish_sensor_if_changed(this->charge_time_seconds_sensor_, NAN);
+    publish_sensor_if_changed(this->discharge_time_seconds_sensor_, NAN);
     return;
   }
 
@@ -1225,15 +1318,9 @@ void PylontechBattery::update_time_estimates() const {
     full_capacity_ah = remaining_ah * 100.0f / this->latest_soc_percent_;
   }
 
-  if (std::isnan(remaining_ah)) {
-    publish_sensor_if_changed(this->charge_time_seconds_sensor_, 0);
-    publish_sensor_if_changed(this->discharge_time_seconds_sensor_, 0);
-    return;
-  }
-
   const float min_current_a = 1.0f;
   const float missing_ah = std::isnan(full_capacity_ah) ? NAN : std::max(0.0f, full_capacity_ah - remaining_ah);
-  const float charge_seconds = (!std::isnan(missing_ah) && this->latest_current_a_ >= min_current_a)
+  const float charge_seconds = this->latest_current_a_ >= min_current_a
                                    ? (missing_ah / this->latest_current_a_) * 3600.0f
                                    : 0.0f;
   const float discharge_seconds = this->latest_current_a_ <= -min_current_a
@@ -1331,9 +1418,6 @@ void PylontechComponent::setup() {
     flushed++;
   }
   ESP_LOGV(TAG, "UART buffer flushed: %u bytes discarded", flushed);
-  if (this->protocol_online_binary_sensor_ != nullptr) {
-    this->protocol_online_binary_sensor_->publish_state(false);
-  }
   publish_text_if_changed(this->last_error_text_sensor_, "None");
   this->publish_sensor_if_changed(this->consecutive_failures_sensor_, 0);
   this->publish_sensor_if_changed(this->timeout_count_sensor_, 0);
@@ -1490,9 +1574,8 @@ void PylontechComponent::abort_active_sequences_() {
   this->diagnostic_active_command_ = nullptr;
   this->diagnostic_active_address_ = 0;
   this->fast_command_failures_ = 0;
-  if (this->protocol_online_binary_sensor_ != nullptr) {
-    this->protocol_online_binary_sensor_->publish_state(false);
-  }
+  if (this->protocol_online_binary_sensor_ != nullptr && this->protocol_online_binary_sensor_->has_state())
+    publish_binary_if_changed(this->protocol_online_binary_sensor_, false);
   this->info_response_buffer_.clear();
   this->info_full_response_buffer_.clear();
   this->getpwr_response_buffer_.clear();
@@ -1903,6 +1986,8 @@ bool PylontechComponent::start_info_sequence_() {
   ESP_LOGV(TAG, "Preparing info sequence for %u declared battery listener(s)",
            static_cast<unsigned>(this->batteries_.size()));
   if (this->is_slave_mode()) {
+    if (this->battery_is_missing_(1))
+      return false;
     this->next_info_address_ = 0;
     this->send_info_for_address_(1);
     this->info_busy_until_ms_ = now + 3000;
@@ -1952,6 +2037,8 @@ bool PylontechComponent::start_getpwr_sequence_() {
            static_cast<unsigned>(this->batteries_.size()));
 
   if (this->is_slave_mode()) {
+    if (this->battery_is_missing_(1))
+      return false;
     this->next_getpwr_address_ = 0;
     this->send_getpwr_for_address_(1);
     this->getpwr_busy_until_ms_ = now + 1500;
@@ -2018,6 +2105,8 @@ bool PylontechComponent::start_stat_sequence_() {
            static_cast<unsigned>(this->batteries_.size()));
 
   if (this->is_slave_mode()) {
+    if (this->battery_is_missing_(1))
+      return false;
     this->next_stat_address_ = 0;
     this->send_stat_for_address_(1);
     this->stat_busy_until_ms_ = now + 1500;
@@ -2098,6 +2187,8 @@ bool PylontechComponent::start_bat_sequence_() {
            static_cast<unsigned>(this->batteries_.size()));
 
   if (this->is_slave_mode()) {
+    if (this->battery_is_missing_(1))
+      return false;
     this->next_bat_address_ = 0;
     this->send_bat_for_address_(1);
     this->bat_busy_until_ms_ = now + 2000;
@@ -2146,6 +2237,8 @@ void PylontechComponent::send_bat_for_address_(uint8_t address) {
 bool PylontechComponent::start_soh_sequence_() {
   const uint32_t now = millis();
   if (this->is_slave_mode()) {
+    if (this->battery_is_missing_(1))
+      return false;
     this->next_soh_address_ = 0;
     this->send_soh_for_address_(1);
     this->soh_busy_until_ms_ = now + 3000;
@@ -2198,7 +2291,7 @@ bool PylontechComponent::has_battery_address_(uint8_t address) const {
 uint8_t PylontechComponent::next_battery_address_(uint8_t after) const {
   uint8_t next = 0;
   for (auto *battery : this->batteries_) {
-    if (battery == nullptr || battery->address() <= after) {
+    if (battery == nullptr || battery->address() <= after || battery->is_missing()) {
       continue;
     }
     if (next == 0 || battery->address() < next) {
@@ -2206,6 +2299,14 @@ uint8_t PylontechComponent::next_battery_address_(uint8_t after) const {
     }
   }
   return next;
+}
+
+bool PylontechComponent::battery_is_missing_(uint8_t address) const {
+  for (auto *battery : this->batteries_) {
+    if (battery != nullptr && battery->address() == address)
+      return battery->is_missing();
+  }
+  return false;
 }
 
 void PylontechComponent::clear_info_context_() {
@@ -2287,6 +2388,8 @@ void PylontechComponent::dispatch_line_(const std::string &line) {
   if (this->process_console_control_line_(line)) {
     return;
   }
+  if (this->pending_tx_command_active_ && !this->response_capture_command_.empty())
+    return;
   this->append_response_capture_line_(line);
   if (line.find("Unknown command") != std::string::npos) {
     char error[128];
@@ -2311,6 +2414,10 @@ void PylontechComponent::dispatch_line_(const std::string &line) {
       std::snprintf(error, sizeof(error), "Unknown command: %s", this->response_capture_command_.c_str());
     } else {
       std::snprintf(error, sizeof(error), "Unknown command");
+    }
+    if (this->response_capture_command_ == "pwr") {
+      this->clear_response_capture_(error);
+      return;
     }
     this->fail_diagnostic_command_(error);
     if (pwrsys_rejected) {
@@ -2345,47 +2452,41 @@ void PylontechComponent::dispatch_line_(const std::string &line) {
     return;
   }
 
-  const bool processing_fast_power =
-      this->response_capture_command_ == "pwr" || this->response_capture_command_ == "pwrsys";
+  const bool processing_pwr = this->response_capture_command_ == "pwr";
 
   if (this->is_slave_mode()) {
-    if (processing_fast_power && this->looks_like_slave_power_line_(line)) {
+    if (processing_pwr && this->looks_like_slave_power_line_(line)) {
       this->observe_role_(PYLONTECH_ROLE_SLAVE);
       this->process_slave_power_line_(line);
       return;
     }
     PylontechPowerLine detected_master_line;
-    if (processing_fast_power && this->parse_master_power_line_(line, &detected_master_line)) {
+    if (processing_pwr && this->parse_master_power_line_(line, &detected_master_line)) {
       this->observe_role_(PYLONTECH_ROLE_MASTER);
       return;
     }
-    if (!this->process_slave_power_line_(line)) {
-      ESP_LOGVV(TAG, "RX ignored in slave mode");
-    }
     return;
   }
 
-  if (this->process_system_line_(line)) {
-    if (processing_fast_power) {
-      this->observe_role_(PYLONTECH_ROLE_MASTER);
-    }
+  if (this->response_capture_command_ == "pwrsys" && this->process_system_line_(line)) {
+    this->observe_role_(PYLONTECH_ROLE_MASTER);
     return;
   }
 
-  if (processing_fast_power && this->looks_like_slave_power_line_(line)) {
+  if (processing_pwr && this->looks_like_slave_power_line_(line)) {
     this->observe_role_(PYLONTECH_ROLE_SLAVE);
     this->process_slave_power_line_(line);
     return;
   }
 
+  if (!processing_pwr)
+    return;
   PylontechPowerLine power_line;
   if (!this->parse_master_power_line_(line, &power_line)) {
     ESP_LOGVV(TAG, "RX ignored: not a pwr data row");
     return;
   }
-  if (processing_fast_power) {
-    this->observe_role_(PYLONTECH_ROLE_MASTER);
-  }
+  this->observe_role_(PYLONTECH_ROLE_MASTER);
   this->update_pwr_aggregates_(power_line);
 
   bool published = false;
@@ -2422,16 +2523,24 @@ bool PylontechComponent::parse_master_power_line_(const std::string &line, Pylon
   char battery_temperature_state[PYLONTECH_TEXT_SENSOR_MAX_LEN] = {};
   char mos_state[PYLONTECH_TEXT_SENSOR_MAX_LEN] = {};
   char system_alarm_state[PYLONTECH_TEXT_SENSOR_MAX_LEN] = {};
+  char indices[4][PYLONTECH_TEXT_SENSOR_MAX_LEN] = {};
 
   int parsed = std::sscanf(
-      start, "%d %d %d %d %d %d %d %d %d %d %d %d %15s %15s %15s %15s %d%%",
+      start, "%d %d %d %d %d %15s %d %15s %d %15s %d %15s %15s %15s %15s %15s %d%%",
       &out->battery_address, &out->voltage_mv, &out->current_ma, &out->temperature_mc,
-      &out->temperature_low_mc, &out->temperature_low_index, &out->temperature_high_mc,
-      &out->temperature_high_index, &out->voltage_low_mv, &out->voltage_low_index, &out->voltage_high_mv,
-      &out->voltage_high_index, base_state, voltage_state, current_state, temperature_state, &out->soc_percent);
+      &out->temperature_low_mc, indices[0], &out->temperature_high_mc, indices[1], &out->voltage_low_mv,
+      indices[2], &out->voltage_high_mv, indices[3], base_state, voltage_state, current_state,
+      temperature_state, &out->soc_percent);
 
   if (parsed >= 17) {
     out->has_extrema_indices = true;
+    int *destinations[] = {&out->temperature_low_index, &out->temperature_high_index,
+                           &out->voltage_low_index, &out->voltage_high_index};
+    for (size_t i = 0; i < 4; ++i) {
+      int index;
+      if (read_console_int(indices[i], index) && index >= 0 && index <= PYLONTECH_MAX_CELLS)
+        *destinations[i] = index;
+    }
   } else {
     *out = PylontechPowerLine{};
     parsed = std::sscanf(start, "%d %d %d %d %d %d %d %d %15s %15s %15s %15s %d%%",
@@ -2511,7 +2620,7 @@ bool PylontechComponent::parse_master_power_line_(const std::string &line, Pylon
            out->soc_percent, out->base_state.c_str(), out->voltage_state.c_str(),
            out->current_state.c_str(), out->temperature_state.c_str(), out->system_alarm_state.c_str());
 
-  return out->battery_address > 0;
+  return out->battery_address > 0 && out->voltage_mv > 0 && !equals_ignore_case(out->base_state, "Absent");
 }
 
 bool PylontechComponent::process_system_line_(const std::string &line) {
@@ -2540,119 +2649,119 @@ bool PylontechComponent::process_system_line_(const std::string &line) {
     return true;
   }
   if (key == "Total Num") {
-    float total = this->extract_int_(value);
+    float total = console_number(value);
     ESP_LOGV(TAG, "Parsed pwrsys field: total_num=%.0f", total);
     publish_sensor_if_changed(this->total_num_sensor_, total);
     return true;
   }
   if (key == "Present Num") {
-    float present = this->extract_int_(value);
+    float present = console_number(value);
     ESP_LOGV(TAG, "Parsed pwrsys field: present_num=%.0f", present);
     publish_sensor_if_changed(this->present_num_sensor_, present);
     return true;
   }
   if (key == "Sleep Num") {
-    float sleep = this->extract_int_(value);
+    float sleep = console_number(value);
     ESP_LOGV(TAG, "Parsed pwrsys field: sleep_num=%.0f", sleep);
     publish_sensor_if_changed(this->sleep_num_sensor_, sleep);
     return true;
   }
   if (key == "System Volt") {
-    float voltage = this->extract_int_(value) / 1000.0f;
+    float voltage = console_number(value) / 1000.0f;
     this->latest_system_voltage_v_ = voltage;
     ESP_LOGV(TAG, "Parsed pwrsys field: system_voltage=%.3fV", voltage);
     publish_sensor_if_changed(this->system_voltage_sensor_, voltage);
     return true;
   }
   if (key == "System Curr") {
-    float current = this->extract_int_(value) / 1000.0f;
+    float current = console_number(value) / 1000.0f;
     this->latest_system_current_a_ = current;
     ESP_LOGV(TAG, "Parsed pwrsys field: system_current=%.3fA", current);
     publish_sensor_if_changed(this->system_current_sensor_, current);
     return true;
   }
   if (key == "System RC") {
-    float rc = this->extract_int_(value) / 1000.0f;
+    float rc = console_number(value) / 1000.0f;
     this->latest_system_rc_ah_ = rc;
     ESP_LOGV(TAG, "Parsed pwrsys field: system_rc=%.3fAh", rc);
     publish_sensor_if_changed(this->system_rc_sensor_, rc);
     return true;
   }
   if (key == "System FCC") {
-    float fcc = this->extract_int_(value) / 1000.0f;
+    float fcc = console_number(value) / 1000.0f;
     this->latest_system_fcc_ah_ = fcc;
     ESP_LOGV(TAG, "Parsed pwrsys field: system_fcc=%.3fAh", fcc);
     publish_sensor_if_changed(this->system_fcc_sensor_, fcc);
     return true;
   }
   if (key == "System SOC") {
-    float soc = this->extract_int_(value);
+    float soc = console_number(value);
     ESP_LOGV(TAG, "Parsed pwrsys field: system_soc=%.0f%%", soc);
     publish_sensor_if_changed(this->system_soc_sensor_, soc);
     return true;
   }
   if (key == "System SOH") {
-    float soh = this->extract_int_(value);
+    float soh = console_number(value);
     ESP_LOGV(TAG, "Parsed pwrsys field: system_soh=%.0f%%", soh);
     publish_sensor_if_changed(this->system_soh_sensor_, soh);
     return true;
   }
   if (key == "Highest voltage") {
-    float voltage = this->extract_int_(value) / 1000.0f;
+    float voltage = console_number(value) / 1000.0f;
     ESP_LOGV(TAG, "Parsed pwrsys field: highest_voltage=%.3fV", voltage);
     publish_sensor_if_changed(this->highest_voltage_sensor_, voltage);
     return true;
   }
   if (key == "Average voltage") {
-    float voltage = this->extract_int_(value) / 1000.0f;
+    float voltage = console_number(value) / 1000.0f;
     ESP_LOGV(TAG, "Parsed pwrsys field: average_voltage=%.3fV", voltage);
     publish_sensor_if_changed(this->average_voltage_sensor_, voltage);
     return true;
   }
   if (key == "Lowest voltage") {
-    float voltage = this->extract_int_(value) / 1000.0f;
+    float voltage = console_number(value) / 1000.0f;
     ESP_LOGV(TAG, "Parsed pwrsys field: lowest_voltage=%.3fV", voltage);
     publish_sensor_if_changed(this->lowest_voltage_sensor_, voltage);
     return true;
   }
   if (key == "Highest temperature") {
-    float temperature = this->extract_int_(value) / 1000.0f;
+    float temperature = console_number(value) / 1000.0f;
     ESP_LOGV(TAG, "Parsed pwrsys field: highest_temperature=%.1fC", temperature);
     publish_sensor_if_changed(this->highest_temperature_sensor_, temperature);
     return true;
   }
   if (key == "Average temperature") {
-    float temperature = this->extract_int_(value) / 1000.0f;
+    float temperature = console_number(value) / 1000.0f;
     ESP_LOGV(TAG, "Parsed pwrsys field: average_temperature=%.1fC", temperature);
     publish_sensor_if_changed(this->average_temperature_sensor_, temperature);
     return true;
   }
   if (key == "Lowest temperature") {
-    float temperature = this->extract_int_(value) / 1000.0f;
+    float temperature = console_number(value) / 1000.0f;
     ESP_LOGV(TAG, "Parsed pwrsys field: lowest_temperature=%.1fC", temperature);
     publish_sensor_if_changed(this->lowest_temperature_sensor_, temperature);
     return true;
   }
   if (key == "Recommend chg voltage") {
-    float voltage = this->extract_int_(value) / 1000.0f;
+    float voltage = console_number(value) / 1000.0f;
     ESP_LOGV(TAG, "Parsed pwrsys field: recommend_charge_voltage=%.3fV", voltage);
     publish_sensor_if_changed(this->recommend_charge_voltage_sensor_, voltage);
     return true;
   }
   if (key == "Recommend dsg voltage") {
-    float voltage = std::abs(this->extract_int_(value)) / 1000.0f;
+    float voltage = std::abs(console_number(value)) / 1000.0f;
     ESP_LOGV(TAG, "Parsed pwrsys field: recommend_discharge_voltage=%.3fV", voltage);
     publish_sensor_if_changed(this->recommend_discharge_voltage_sensor_, voltage);
     return true;
   }
   if (key == "Recommend chg current") {
-    float current = this->extract_int_(value) / 1000.0f;
+    float current = console_number(value) / 1000.0f;
     ESP_LOGV(TAG, "Parsed pwrsys field: recommend_charge_current=%.3fA", current);
     publish_sensor_if_changed(this->recommend_charge_current_sensor_, current);
     return true;
   }
   if (key == "Recommend dsg current") {
-    float current = std::abs(this->extract_int_(value)) / 1000.0f;
+    float current = std::abs(console_number(value)) / 1000.0f;
     ESP_LOGV(TAG, "Parsed pwrsys field: recommend_discharge_current=%.3fA", current);
     publish_sensor_if_changed(this->recommend_discharge_current_sensor_, current);
     return true;
@@ -2767,19 +2876,20 @@ bool PylontechComponent::process_info_line_(const std::string &line) {
            value.c_str());
 
   if (normalized_key == "device address") {
-    int reported_address = this->extract_int_(value);
-    if (reported_address != this->active_info_address_) {
+    const float reported_address = console_number(value);
+    if (!std::isnan(reported_address) && reported_address != this->active_info_address_) {
       ESP_LOGW(TAG, "INFO address mismatch: requested battery %u, response reports %d", this->active_info_address_,
-               reported_address);
+               static_cast<int>(reported_address));
     }
     this->publish_info_number_(&PylontechBattery::publish_device_address, reported_address);
   } else if (normalized_key == "cell number") {
-    this->publish_info_number_(&PylontechBattery::publish_cell_number, this->extract_int_(value));
+    this->publish_info_number_(&PylontechBattery::publish_cell_number, console_number(value));
   } else if (normalized_key == "max charge curr") {
-    this->publish_info_number_(&PylontechBattery::publish_max_charge_current, this->extract_int_(value) / 1000.0f);
+    const float current = console_number(value);
+    this->publish_info_number_(&PylontechBattery::publish_max_charge_current, current >= 0 ? current / 1000.0f : NAN);
   } else if (normalized_key == "max dischg curr") {
     this->publish_info_number_(&PylontechBattery::publish_max_discharge_current,
-                               std::abs(this->extract_int_(value)) / 1000.0f);
+                               std::abs(console_number(value)) / 1000.0f);
   } else if (normalized_key == "manufacturer" || normalized_key == "manufacture") {
     this->publish_info_text_(&PylontechBattery::publish_manufacturer, value);
   } else if (normalized_key == "device name") {
@@ -2802,6 +2912,7 @@ bool PylontechComponent::process_info_line_(const std::string &line) {
     this->publish_info_text_(&PylontechBattery::publish_barcode, value);
   } else if (normalized_key == "specification") {
     this->publish_info_text_(&PylontechBattery::publish_specification, value);
+    float capacity = NAN;
     const char *cursor = value.c_str();
     while (*cursor != '\0') {
       char *end = nullptr;
@@ -2813,11 +2924,12 @@ bool PylontechComponent::process_info_line_(const std::string &line) {
       while (std::isspace(static_cast<unsigned char>(*end)))
         end++;
       if (candidate > 0.0f && (end[0] == 'A' || end[0] == 'a') && (end[1] == 'H' || end[1] == 'h')) {
-        this->publish_info_number_(&PylontechBattery::publish_battery_capacity, candidate);
+        capacity = candidate;
         break;
       }
       cursor = end;
     }
+    this->publish_info_number_(&PylontechBattery::publish_battery_capacity, capacity);
   } else if (normalized_key == "eponport rate" || normalized_key == "epon port rate") {
     this->publish_info_text_(&PylontechBattery::publish_epon_port_rate, value);
   } else if (normalized_key == "console port rate") {
@@ -2877,21 +2989,26 @@ bool PylontechComponent::process_getpwr_line_(const std::string &line) {
           (this->active_getpwr_cell_voltage_max_mv_ - this->active_getpwr_cell_voltage_min_mv_) / 1000.0f);
     }
     for (auto *battery : this->batteries_) {
-      if (battery != nullptr && battery->address() == completed_address &&
-          this->active_getpwr_cell_voltage_count_ > 0) {
+      if (battery == nullptr || battery->address() != completed_address)
+        continue;
+      if (this->active_getpwr_cell_voltage_count_ > 0) {
         battery->publish_getpwr_cell_extrema(this->active_getpwr_cell_voltage_min_mv_ / 1000.0f,
                                              this->active_getpwr_cell_voltage_min_index_,
                                              this->active_getpwr_cell_voltage_max_mv_ / 1000.0f,
                                              this->active_getpwr_cell_voltage_max_index_);
       }
-      if (battery != nullptr && battery->address() == completed_address &&
-          this->active_getpwr_cell_temperature_count_ > 0) {
+      if (this->active_getpwr_cell_temperature_count_ > 0) {
         battery->publish_getpwr_cell_temperature_extrema(
             this->active_getpwr_cell_temperature_min_mc_ / 1000.0f,
             this->active_getpwr_cell_temperature_min_index_,
             this->active_getpwr_cell_temperature_max_mc_ / 1000.0f,
             this->active_getpwr_cell_temperature_max_index_);
       }
+      battery->set_getpwr_extrema_indices(
+          this->active_getpwr_cell_voltage_count_ > 0 ? this->active_getpwr_cell_voltage_min_index_ : -1,
+          this->active_getpwr_cell_voltage_count_ > 0 ? this->active_getpwr_cell_voltage_max_index_ : -1,
+          this->active_getpwr_cell_temperature_count_ > 0 ? this->active_getpwr_cell_temperature_min_index_ : -1,
+          this->active_getpwr_cell_temperature_count_ > 0 ? this->active_getpwr_cell_temperature_max_index_ : -1);
     }
     ESP_LOGV(TAG, "Getpwr response complete for battery %u", completed_address);
     this->active_getpwr_address_ = 0;
@@ -2962,14 +3079,16 @@ bool PylontechComponent::process_getpwr_line_(const std::string &line) {
 
   std::string field;
   field.reserve(24);
-  bool saw_summary = this->active_getpwr_cell_ > 0 || this->active_getpwr_summary_field_count_ >= 8;
+  const bool single_field = std::count(cleaned.begin(), cleaned.end(), '#') == 1 && cleaned.back() == '#';
+  bool saw_summary = this->active_getpwr_summary_field_count_ >= 8;
 
   auto publish_cell = [this](int voltage_mv, int temperature_mc, bool has_temperature,
                              const std::string &voltage_state, const std::string &temperature_state) {
-    if (voltage_mv < 2000 || voltage_mv > 4500) {
+    if (this->active_getpwr_cell_ >= PYLONTECH_MAX_CELLS)
       return;
-    }
     this->active_getpwr_cell_++;
+    if (voltage_mv < 0 || voltage_mv > 4500)
+      return;
     if (this->active_getpwr_cell_voltage_count_ == 0) {
       this->active_getpwr_cell_voltage_min_mv_ = voltage_mv;
       this->active_getpwr_cell_voltage_max_mv_ = voltage_mv;
@@ -3033,22 +3152,28 @@ bool PylontechComponent::process_getpwr_line_(const std::string &line) {
                                       voltage_state, temperature_state);
   };
 
-  auto handle_field = [this, &trim, &saw_summary, &publish_cell](const std::string &raw_field) {
+  auto handle_field = [this, &trim, &saw_summary, &publish_cell, single_field](const std::string &raw_field) {
     std::string value = trim(raw_field);
-    if (value.empty()) {
-      return;
+    if (!saw_summary && this->active_getpwr_summary_field_count_ == 0) {
+      int voltage_mv;
+      const bool valid = read_console_int(value.c_str(), voltage_mv);
+      const bool plausible_cell = valid && voltage_mv >= 2000 && voltage_mv <= 4500;
+      if (single_field && (plausible_cell || this->active_getpwr_cell_ > 0)) {
+        publish_cell(plausible_cell ? voltage_mv : -1, 0, false, "", "");
+        return;
+      }
     }
 
     if (!saw_summary && this->active_getpwr_summary_field_count_ < 8) {
       this->active_getpwr_summary_fields_[this->active_getpwr_summary_field_count_++] = value;
       if (this->active_getpwr_summary_field_count_ == 8) {
-        int voltage_mv = this->extract_int_(this->active_getpwr_summary_fields_[0]);
+        const float voltage_mv = console_number(this->active_getpwr_summary_fields_[0]);
         if (voltage_mv > 10000) {
-          int current_ma = this->extract_int_(this->active_getpwr_summary_fields_[1]);
-          int temperature_mc = this->extract_int_(this->active_getpwr_summary_fields_[2]);
-          int residual_ma = this->extract_int_(this->active_getpwr_summary_fields_[3]);
+          const float current_ma = console_number(this->active_getpwr_summary_fields_[1]);
+          const float temperature_mc = console_number(this->active_getpwr_summary_fields_[2]);
+          const float residual_ma = console_number(this->active_getpwr_summary_fields_[3]);
           ESP_LOGV(TAG,
-                   "Parsed getpwr summary: battery=%u voltage=%.3fV current=%.3fA temperature=%.1fC residual=%dmA",
+                   "Parsed getpwr summary: battery=%u voltage=%.3fV current=%.3fA temperature=%.1fC residual=%.0fmAh",
                    this->active_getpwr_address_, voltage_mv / 1000.0f, current_ma / 1000.0f,
                    temperature_mc / 1000.0f, residual_ma);
           this->publish_getpwr_summary_(voltage_mv, current_ma, temperature_mc, residual_ma,
@@ -3064,37 +3189,33 @@ bool PylontechComponent::process_getpwr_line_(const std::string &line) {
       return;
     }
 
-    if (!saw_summary) {
-      this->active_getpwr_cell_voltage_mv_ = this->extract_int_(value);
-      publish_cell(this->active_getpwr_cell_voltage_mv_, 0, false, "", "");
-      return;
-    }
-
     if (this->active_getpwr_tail_pending_) {
-      int tail_2_value = this->extract_int_(value);
-      ESP_LOGV(TAG, "GETPWR parsed tail: battery=%u tail_1=%d tail_2=%d", this->active_getpwr_address_,
-               this->active_getpwr_tail_1_value_, tail_2_value);
-      this->publish_getpwr_tail_(this->active_getpwr_tail_1_value_, tail_2_value);
+      int tail_2_value;
+      if (read_console_int(value.c_str(), tail_2_value))
+        this->publish_getpwr_tail_(this->active_getpwr_tail_1_value_, tail_2_value);
       this->active_getpwr_tail_pending_ = false;
       return;
     }
 
     if (this->active_getpwr_cell_field_ == 0) {
-      int candidate = this->extract_int_(value);
-      if (candidate < 2000 || candidate > 4500) {
+      int candidate;
+      const bool valid = read_console_int(value.c_str(), candidate);
+      if (single_field && valid && (candidate < 2000 || candidate > 4500)) {
         this->active_getpwr_tail_1_value_ = candidate;
         this->active_getpwr_tail_pending_ = true;
         return;
       }
-      this->active_getpwr_cell_voltage_mv_ = candidate;
+      this->active_getpwr_cell_voltage_mv_ = valid ? candidate : -1;
       this->active_getpwr_cell_temperature_mc_ = 0;
+      this->active_getpwr_cell_has_temperature_ = false;
       this->active_getpwr_cell_voltage_state_.clear();
       this->active_getpwr_cell_temperature_state_.clear();
       this->active_getpwr_cell_field_ = 1;
       return;
     }
     if (this->active_getpwr_cell_field_ == 1) {
-      this->active_getpwr_cell_temperature_mc_ = this->extract_int_(value);
+      this->active_getpwr_cell_has_temperature_ =
+          read_console_int(value.c_str(), this->active_getpwr_cell_temperature_mc_);
       this->active_getpwr_cell_field_ = 2;
       return;
     }
@@ -3105,7 +3226,8 @@ bool PylontechComponent::process_getpwr_line_(const std::string &line) {
     }
 
     this->active_getpwr_cell_temperature_state_ = value;
-    publish_cell(this->active_getpwr_cell_voltage_mv_, this->active_getpwr_cell_temperature_mc_, true,
+    publish_cell(this->active_getpwr_cell_voltage_mv_, this->active_getpwr_cell_temperature_mc_,
+                 this->active_getpwr_cell_has_temperature_,
                  this->active_getpwr_cell_voltage_state_, this->active_getpwr_cell_temperature_state_);
     this->active_getpwr_cell_field_ = 0;
   };
@@ -3118,7 +3240,8 @@ bool PylontechComponent::process_getpwr_line_(const std::string &line) {
       field += c;
     }
   }
-  handle_field(field);
+  if (!trim(field).empty())
+    handle_field(field);
   return true;
 }
 
@@ -3194,7 +3317,7 @@ bool PylontechComponent::process_stat_line_(const std::string &line) {
       {"MiscData Items", 51, 1.0f},
   };
 
-  auto publish_field = [this](const StatField &field, int parsed) {
+  auto publish_field = [this](const StatField &field, float parsed) {
     float published = field.scale == 1.0f ? parsed : parsed / field.scale;
     ESP_LOGV(TAG, "STAT parsed battery=%u key='%s' value=%.3f", this->active_stat_address_, field.key, published);
     this->publish_stat_field_(field.field, published);
@@ -3214,7 +3337,7 @@ bool PylontechComponent::process_stat_line_(const std::string &line) {
   if (!exact_key.empty()) {
     for (const auto &field : STAT_FIELDS) {
       if (exact_key == field.key) {
-        publish_field(field, this->extract_int_(exact_value));
+        publish_field(field, console_number(exact_value));
         return true;
       }
     }
@@ -3248,7 +3371,11 @@ bool PylontechComponent::process_stat_line_(const std::string &line) {
         continue;
       }
 
-      publish_field(field, std::atoi(cleaned.c_str() + value_pos));
+      char *end = nullptr;
+      const long parsed = std::strtol(cleaned.c_str() + value_pos, &end, 10);
+      if (end == cleaned.c_str() + value_pos)
+        break;
+      publish_field(field, parsed);
       parsed_any = true;
       break;
     }
@@ -3261,7 +3388,7 @@ bool PylontechComponent::process_stat_line_(const std::string &line) {
   std::string key;
   std::string value;
   if (this->extract_key_value_(cleaned, &key, &value) && key == "Coulomb") {
-    float coulomb = this->extract_int_(value) / 3600000.0f;
+    float coulomb = console_number(value) / 3600000.0f;
     ESP_LOGV(TAG, "STAT parsed battery=%u key='%s' value=%.3f", this->active_stat_address_, key.c_str(), coulomb);
     this->publish_stat_number_(&PylontechBattery::publish_stat_coulomb, coulomb);
     return true;
@@ -3363,9 +3490,9 @@ bool PylontechComponent::process_bat_line_(const std::string &line) {
              std::strcmp(unit_or_balance, "mAh") != 0 && std::strcmp(unit_or_balance, "mah") != 0) {
     balance_state = unit_or_balance;
   }
-  if (!balance_state.empty()) {
+  if (!balance_state.empty() && balance_state != "-" && !equals_ignore_case(balance_state, "n/a")) {
     this->active_bat_balance_state_seen_ = true;
-    if (balance_state != "N" && balance_state != "Normal" && balance_state != "normal")
+    if (!equals_ignore_case(balance_state, "N") && !state_is_normal(balance_state))
       this->active_bat_equalizing_ = true;
   }
 
@@ -3455,83 +3582,90 @@ bool PylontechComponent::process_slave_power_line_(const std::string &line) {
   if (!this->extract_key_value_(line, &key, &value)) {
     return false;
   }
-  for (auto *battery : this->batteries_) {
-    if (battery != nullptr && battery->address() == 1) {
-      battery->mark_seen();
-    }
-  }
-
   if (key == "Voltage") {
-    float voltage = this->extract_int_(value) / 1000.0f;
+    const float voltage = console_number(value) / 1000.0f;
+    if (voltage > 0) {
+      for (auto *battery : this->batteries_) {
+        if (battery != nullptr && battery->address() == 1)
+          battery->mark_seen();
+      }
+    }
     ESP_LOGV(TAG, "Parsed slave pwr field: voltage=%.3fV", voltage);
     this->publish_slave_number_(&PylontechBattery::publish_voltage, voltage);
     return true;
   }
   if (key == "Current") {
-    float current = this->extract_int_(value) / 1000.0f;
+    int current_ma;
+    const bool valid = read_console_int(value.c_str(), current_ma);
+    this->slave_power_states_.current_ma = valid ? current_ma : 0;
+    const float current = valid ? current_ma / 1000.0f : NAN;
     ESP_LOGV(TAG, "Parsed slave pwr field: current=%.3fA", current);
     this->publish_slave_number_(&PylontechBattery::publish_current, current);
     return true;
   }
   if (key == "Temperature") {
-    float temperature = this->extract_int_(value) / 1000.0f;
+    float temperature = console_number(value) / 1000.0f;
     ESP_LOGV(TAG, "Parsed slave pwr field: temperature=%.1fC", temperature);
     this->publish_slave_number_(&PylontechBattery::publish_temperature, temperature);
     return true;
   }
   if (key == "Coulomb") {
-    float soc = this->extract_int_(value);
+    float soc = console_number(value);
     ESP_LOGV(TAG, "Parsed slave pwr field: coulomb=%.0f%%", soc);
     this->publish_slave_number_(&PylontechBattery::publish_soc, soc);
     return true;
   }
   if (key == "Total Coulomb") {
-    float total_coulomb = this->extract_int_(value) / 1000.0f;
+    float total_coulomb = console_number(value) / 1000.0f;
     ESP_LOGV(TAG, "Parsed slave pwr field: total_coulomb=%.3fAh", total_coulomb);
     this->publish_slave_number_(&PylontechBattery::publish_total_coulomb, total_coulomb);
     return true;
   }
   if (key == "Max Voltage") {
-    float max_voltage = this->extract_int_(value) / 1000.0f;
+    float max_voltage = console_number(value) / 1000.0f;
     ESP_LOGV(TAG, "Parsed slave pwr field: max_voltage=%.3fV", max_voltage);
     this->publish_slave_number_(&PylontechBattery::publish_max_voltage, max_voltage);
     return true;
   }
   if (key == "Charge Times") {
-    float charge_times = this->extract_int_(value);
+    float charge_times = console_number(value);
     ESP_LOGV(TAG, "Parsed slave pwr field: charge_times=%.0f", charge_times);
     this->publish_slave_number_(&PylontechBattery::publish_charge_times, charge_times);
     return true;
   }
   if (key == "Discharge Sec.") {
-    float discharge_sec = this->extract_int_(value);
+    float discharge_sec = console_number(value);
     ESP_LOGV(TAG, "Parsed slave pwr field: discharge_sec=%.0fs", discharge_sec);
     this->publish_slave_number_(&PylontechBattery::publish_discharge_sec, discharge_sec);
     return true;
   }
   if (key == "Charge Sec.") {
-    float charge_sec = this->extract_int_(value);
+    float charge_sec = console_number(value);
     ESP_LOGV(TAG, "Parsed slave pwr field: charge_sec=%.0fs", charge_sec);
     this->publish_slave_number_(&PylontechBattery::publish_charge_sec, charge_sec);
     return true;
   }
   if (key == "Basic Status") {
+    this->slave_power_states_.base_state = value;
     ESP_LOGV(TAG, "Parsed slave pwr field: basic_status=%s", value.c_str());
     this->publish_system_status_from_power_state_(value);
     this->publish_slave_text_(&PylontechBattery::publish_base_state, value);
     return true;
   }
   if (key == "Volt Status") {
+    this->slave_power_states_.voltage_state = value;
     ESP_LOGV(TAG, "Parsed slave pwr field: voltage_status=%s", value.c_str());
     this->publish_slave_text_(&PylontechBattery::publish_voltage_state, value);
     return true;
   }
   if (key == "Current Status") {
+    this->slave_power_states_.current_state = value;
     ESP_LOGV(TAG, "Parsed slave pwr field: current_status=%s", value.c_str());
     this->publish_slave_text_(&PylontechBattery::publish_current_state, value);
     return true;
   }
   if (key == "Tmpr. Status" || key == "Temp Status" || key == "Temperature Status") {
+    this->slave_power_states_.temperature_state = value;
     ESP_LOGV(TAG, "Parsed slave pwr field: temperature_status=%s", value.c_str());
     this->publish_slave_text_(&PylontechBattery::publish_temperature_state, value);
     return true;
@@ -3567,6 +3701,7 @@ bool PylontechComponent::process_slave_power_line_(const std::string &line) {
     return true;
   }
   if (key == "System Fault") {
+    this->slave_power_states_.system_alarm_state = value;
     ESP_LOGV(TAG, "Parsed slave pwr field: system_fault=%s", value.c_str());
     this->publish_slave_text_(&PylontechBattery::publish_system_fault, value);
     return true;
@@ -3599,7 +3734,7 @@ bool PylontechComponent::extract_key_value_(const std::string &line, std::string
 
   *key = trim(normalized.substr(0, separator));
   *value = trim(normalized.substr(separator + 1));
-  return !key->empty() && !value->empty();
+  return !key->empty();
 }
 
 int PylontechComponent::extract_int_(const std::string &value) const {
@@ -3691,7 +3826,7 @@ void PylontechComponent::publish_stat_field_(uint8_t field, float value) {
   }
 }
 
-void PylontechComponent::publish_getpwr_summary_(int voltage_mv, int current_ma, int temperature_mc, int residual_ma,
+void PylontechComponent::publish_getpwr_summary_(float voltage_mv, float current_ma, float temperature_mc, float residual_ma,
                                                  const std::string &base_state,
                                                  const std::string &voltage_state,
                                                  const std::string &current_state,
@@ -3700,7 +3835,7 @@ void PylontechComponent::publish_getpwr_summary_(int voltage_mv, int current_ma,
   bool published = false;
   for (auto *battery : this->batteries_) {
     if (battery != nullptr && battery->address() == this->active_getpwr_address_) {
-      battery->publish_getpwr_summary(voltage_mv, current_ma, temperature_mc, residual_ma, base_state, voltage_state,
+      battery->publish_getpwr_values(voltage_mv, current_ma, temperature_mc, residual_ma, base_state, voltage_state,
                                       current_state, temperature_state);
       published = true;
     }
@@ -4131,15 +4266,15 @@ void PylontechComponent::clear_stat_context_() {
     this->pending_bat_request_ = true;
   } else if (this->pending_bat_after_stat_ && !this->command_busy_()) {
     this->pending_bat_after_stat_ = false;
-    this->start_bat_sequence_();
-    return;
+    if (this->start_bat_sequence_())
+      return;
   }
   if (timed_out && this->pending_soh_after_stat_) {
     this->pending_soh_request_ = true;
   } else if (this->pending_soh_after_stat_ && !this->command_busy_()) {
     this->pending_soh_after_stat_ = false;
-    this->start_soh_sequence_();
-    return;
+    if (this->start_soh_sequence_())
+      return;
   }
   this->pending_bat_after_stat_ = false;
   this->pending_soh_after_stat_ = false;
@@ -4165,8 +4300,8 @@ void PylontechComponent::clear_bat_context_() {
     this->pending_soh_request_ = true;
   } else if (this->pending_soh_after_bat_ && !this->command_busy_()) {
     this->pending_soh_after_bat_ = false;
-    this->start_soh_sequence_();
-    return;
+    if (this->start_soh_sequence_())
+      return;
   }
   this->pending_soh_after_bat_ = false;
   if (this->active_slow_sequence_) {
@@ -4319,6 +4454,7 @@ void PylontechComponent::start_response_capture_(const char *command) {
   this->cancel_timeout("response_capture_timeout");
   this->response_capture_command_ = command;
   if (std::strcmp(command, "pwr") == 0) {
+    this->slave_power_states_ = {};
     this->reset_pwr_aggregates_();
     for (auto *battery : this->batteries_) {
       if (battery != nullptr)
@@ -4326,9 +4462,6 @@ void PylontechComponent::start_response_capture_(const char *command) {
     }
   }
   this->begin_diagnostic_command_(std::strcmp(command, "pwrsys") == 0 ? "PWRSYS" : "PWR", 0);
-  this->set_timeout("response_capture_timeout", 3000, [this]() {
-    this->clear_response_capture_("timeout");
-  });
 }
 
 void PylontechComponent::clear_response_capture_(const char *reason) {
@@ -4340,6 +4473,7 @@ void PylontechComponent::clear_response_capture_(const char *reason) {
   const bool timed_out_pwrsys = timed_out && this->response_capture_command_ == "pwrsys" &&
                                 this->pending_pwr_after_pwrsys_;
   const bool pwr_command = this->response_capture_command_ == "pwr";
+  this->cancel_timeout("response_capture_timeout");
   if (timed_out) {
     this->timeout_diagnostic_command_();
     this->start_timeout_cooldown_();
@@ -4360,10 +4494,7 @@ void PylontechComponent::clear_response_capture_(const char *reason) {
     }
   }
   if (pwr_command) {
-    for (auto *battery : this->batteries_) {
-      if (battery != nullptr)
-        battery->finish_presence_cycle();
-    }
+    this->finish_pwr_presence_(false);
   }
   this->response_capture_command_.clear();
   this->expected_command_echo_.clear();
@@ -4375,6 +4506,22 @@ void PylontechComponent::clear_response_capture_(const char *reason) {
   }
   this->pending_getpwr_after_pwr_ = false;
   this->process_pending_requests_();
+}
+
+void PylontechComponent::finish_pwr_presence_(bool completed) {
+  bool recovered = false;
+  for (auto *battery : this->batteries_) {
+    if (battery == nullptr)
+      continue;
+    recovered |= battery->finish_presence_cycle(completed);
+    if (completed && !battery->is_missing() && battery->address() == 1 &&
+        this->has_observed_role_ && this->observed_role_ == PYLONTECH_ROLE_SLAVE)
+      battery->publish_operating_permissions(this->slave_power_states_);
+  }
+  if (recovered) {
+    this->pending_info_request_ |= this->enable_info_;
+    this->pending_slow_request_ |= this->enable_stat_ || this->enable_bat_ || this->enable_soh_;
+  }
 }
 
 void PylontechComponent::schedule_pwrsys_login_debug_recovery_(const char *reason) {
@@ -4415,6 +4562,7 @@ void PylontechComponent::schedule_pwr_probe_after_pwrsys_failure_(const char *re
   this->expected_command_echo_.clear();
   this->received_command_echo_.clear();
   this->pending_pwr_after_pwrsys_ = false;
+  this->pending_getpwr_after_pwr_ = this->enable_getpwr_;
 
   this->set_timeout("send_pwr_after_pwrsys_timeout", this->command_gap_ms_, [this, reason]() {
     if (!this->response_capture_command_.empty() || this->login_debug_active_ ||
@@ -4444,10 +4592,7 @@ void PylontechComponent::append_response_capture_line_(const std::string &line) 
       this->publish_pwr_aggregates_();
       this->fast_command_failures_ = 0;
       this->on_fast_command_success_();
-      for (auto *battery : this->batteries_) {
-        if (battery != nullptr)
-          battery->finish_presence_cycle();
-      }
+      this->finish_pwr_presence_(true);
     }
     this->cancel_timeout("response_capture_timeout");
     this->response_capture_command_.clear();
@@ -4462,7 +4607,8 @@ void PylontechComponent::append_response_capture_line_(const std::string &line) 
       this->pending_getpwr_after_pwr_ = false;
       this->defer_until_prompt_([this]() {
         if (!this->command_busy_()) {
-          this->start_getpwr_sequence_();
+          if (!this->start_getpwr_sequence_())
+            this->process_pending_requests_();
         }
       });
     } else {

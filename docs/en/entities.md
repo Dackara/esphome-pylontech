@@ -90,16 +90,16 @@ All sensors in this section require `battery: <address>`.
 | `temperature` | °C | Main pack temperature from PWR. |
 | `temperature_low` | °C | Lowest pack temperature reported by PWR. |
 | `temperature_high` | °C | Highest pack temperature reported by PWR. |
-| `temperature_low_index` | index/count | Coldest probe identifier reported by recent PWR firmware (`Tlow.Id`). Remains unavailable with the legacy PWR format. |
-| `temperature_high_index` | index/count | Hottest probe identifier reported by recent PWR firmware (`Thigh.Id`). Remains unavailable with the legacy PWR format. |
+| `temperature_low_index` | index/count | Coldest source: PWR `Tlow.Id` when available, otherwise the GETPWR cell-row index. |
+| `temperature_high_index` | index/count | Hottest source: PWR `Thigh.Id` when available, otherwise the GETPWR cell-row index. |
 | `cell_voltage_low` | V | Lowest cell voltage reported by PWR. |
 | `cell_voltage_high` | V | Highest cell voltage reported by PWR. |
-| `cell_voltage_low_index` | index/count | Lowest-cell identifier reported by recent PWR firmware (`Vlow.Id`). Remains unavailable with the legacy PWR format. |
-| `cell_voltage_high_index` | index/count | Highest-cell identifier reported by recent PWR firmware (`Vhigh.Id`). Remains unavailable with the legacy PWR format. |
+| `cell_voltage_low_index` | index/count | Lowest-cell identifier from PWR `Vlow.Id`, with GETPWR fallback. |
+| `cell_voltage_high_index` | index/count | Highest-cell identifier from PWR `Vhigh.Id`, with GETPWR fallback. |
 | `soc` | % | Pack state of charge. |
 | `battery_capacity` | Ah | Nominal module capacity parsed from the `Specification` field returned by INFO, for example `48V/50AH` or `48V/100AH`. Requires `enable_info: true`. |
 | `coulomb` | % | Compatibility alias for `soc`; do not declare both. |
-| `total_coulomb` | Ah | Total/full capacity from the detailed PWR response. This legacy field is available for `battery: 1` in slave mode; use `battery_capacity` for per-module master polling. |
+| `total_coulomb` | Ah | Remaining-capacity entity for the legacy detailed PWR `Total Coulomb` field, available for `battery: 1` in slave mode. Use `battery_capacity` for nominal capacity from INFO. |
 | `max_voltage` | V | Maximum voltage from the detailed PWR response, available for `battery: 1` in slave mode. |
 | `charge_times` | — | Charge-count value from the detailed PWR response, available for `battery: 1` in slave mode. |
 | `discharge_sec` | s | Accumulated discharge time from the detailed PWR response, available for `battery: 1` in slave mode. |
@@ -113,44 +113,26 @@ All sensors in this section require `battery: <address>`.
 | `charging_power` | W | Positive charging part of pack power; otherwise `0`. |
 | `discharging_power` | W | Positive magnitude of the discharging part of pack power; otherwise `0`. |
 | `errors_bitmask` | 16-bit bitmask | YamBMS error mask derived from active PWR states. `0` means no supported abnormal state is active; see the table below. |
-| `cell_ovp` | V | OVP threshold supplied through `configured_value`. This compatibility value is not read by the current console polling. |
-| `cell_uvp` | V | UVP threshold supplied through `configured_value`. This compatibility value is not read by the current console polling. |
-| `balance_trigger_voltage` | V | Cell-voltage delta which triggers balancing, supplied through `configured_value`. It is neither the balancing start voltage nor the live cell delta. |
+| `cell_ovp` | V | Cell overvoltage threshold. Unavailable with the current console polling. |
+| `cell_uvp` | V | Cell undervoltage threshold. Unavailable with the current console polling. |
+| `balance_trigger_voltage` | V | Cell-voltage delta threshold for balancing. Unavailable with the current console polling. |
 | `missing_capacity` | Ah | Derived capacity required to reach full charge. |
 | `remaining_energy` | Wh | Estimated remaining energy for the pack. |
 | `missing_energy` | Wh | Estimated energy required to reach full charge. |
 | `charge_time_seconds` | s | Estimated time to full charge using current and capacity. Publishes `0` when the pack is not charging or current is below 1 A. |
 | `discharge_time_seconds` | s | Estimated remaining discharge time using current and capacity. Publishes `0` when the pack is not discharging or current is below 1 A. |
 
-The three compatibility thresholds are required only when their sensors are declared. They are configured independently for each module:
-
-```yaml
-sensor:
-  - platform: pylontech
-    pylontech_id: pylon
-    battery: 1
-    cell_ovp:
-      name: "Battery 1 Cell OVP"
-      configured_value: 3.650
-    cell_uvp:
-      name: "Battery 1 Cell UVP"
-      configured_value: 2.800
-    balance_trigger_voltage:
-      name: "Battery 1 Balance Trigger Voltage"
-      configured_value: 0.030
-```
-
-The numbers above are examples to verify against the installed model and firmware. The component rejects a UVP value greater than or equal to OVP.
+YamBMS supplies its own thresholds when the BMS does not provide them. Existing YAML can retain `configured_value` for compatibility. ESPHome accepts the key, and the Pylontech entities remain unavailable.
 
 ### YamBMS error mask
 
 | Bit | Meaning | Pylontech source used |
 | --- | --- | --- |
-| 0 | General alarm | Abnormal `Base.St` or `SysAlarm.St`, or an unrecognized state. |
+| 0 | General alarm | An identified alarm without a dedicated bit, including a nonzero system-fault mask with no specific mapping. |
 | 1 | Battery high voltage | Voltage state `High`, `OV` or `HV`. |
 | 2 | Battery low voltage | Voltage state `Low`, `UV` or `LV`. |
 | 3-6 | High/low battery or charge temperature | Temperature states, split by operating direction when known. |
-| 7-8 | High discharge/charge current | Abnormal current state, split using `COC`/`DOC`, `Base.St` or current sign. |
+| 7-8 | High discharge/charge current | Explicit `COC`/`DOC`, or a high-current state with a known direction. |
 | 9 | Contactor | Not produced: no equivalent PWR signal has been demonstrated. |
 | 10 | Short circuit | Explicit `SC` or `short` current state. |
 | 11 | BMS internal error | Explicit `BMIC`, `Mosfail` or `internal` system state. |
@@ -278,12 +260,12 @@ STAT names are kept close to the labels used by battery firmware. Several names 
 | YAML key | Scope | Meaning |
 | --- | --- | --- |
 | `protocol_online` | system | Global protocol connectivity state. It becomes online after a complete valid response and returns offline after repeated failures. |
-| `battery_online` | battery | Presence state for the selected battery address. A battery is marked offline after three presence cycles without being seen. |
+| `battery_online` | battery | Set at the end of the PWR cycle. A missing row, a rejected PWR command or a timeout marks the battery offline on that cycle. |
 | `equalizing` | battery | True when at least one BAT row reports a non-normal balance state. Updated only after a complete BAT response containing a balance field and requires `enable_bat: true`; without that field, the entity remains unavailable instead of publishing a false inactive state. |
 | `charging_allowed` | battery | Charge permission derived from PWR voltage, current, temperature and alarm states. It is not inferred from whether the battery is currently charging. An ambiguous alarm blocks charge conservatively. |
 | `discharging_allowed` | battery | Discharge permission derived from PWR voltage, current, temperature and alarm states. It is not inferred from whether the battery is currently discharging. An ambiguous alarm blocks discharge conservatively. |
 
-The two permission entities are conservative YamBMS-compatible proxies. The unindexed `pwr` table does not expose separate charge-FET and discharge-FET ON/OFF flags, so these entities must not be described as direct MOSFET measurements.
+The permission entities infer charge and discharge availability from active PWR states. A general alarm, short circuit, internal fault or abnormal temperature state blocks both directions. The reading required for the initial value can yield either true or false. A PWR loss disables previously acquired permissions and invalidates YamBMS measurements until fresh reads arrive.
 
 ## Text sensors
 

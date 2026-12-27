@@ -13,7 +13,7 @@ sensor:
     temperature:
       name: "${prefix} Temperature"
     total_coulomb:
-      name: "${prefix} Total Capacity"
+      name: "${prefix} Remaining Capacity (PWR)"
     missing_capacity:
       name: "${prefix} Missing Capacity"
     remaining_energy:

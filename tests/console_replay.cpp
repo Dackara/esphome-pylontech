@@ -190,6 +190,17 @@ void test_alarms_and_slave() {
   console.dispatch_line_(COMPLETE);
   assert(one.errors.state == 0 && one.charge.state && one.discharge.state);
 
+  console.pwr();
+  console.dispatch_line_("1 50000 0 21000 19300 19700 3294 3295 Idle Normal COC Normal 60% "
+                         "2026-09-07 00:00:00 Normal Normal - - Normal");
+  console.dispatch_line_(COMPLETE);
+  assert(one.errors.state == (1 << 8) && !one.charge.state && one.discharge.state);
+  console.pwr();
+  console.dispatch_line_("1 50000 0 21000 19300 19700 3294 3295 Idle Normal COC Normal 60% "
+                         "2026-09-07 00:00:00 Normal Normal - - unknown");
+  console.dispatch_line_(COMPLETE);
+  assert(one.errors.state == (1 << 8) && !one.charge.state && !one.discharge.state);
+
   Console slave;
   Module local(slave, 1);
   slave.set_force_slave_mode(true);

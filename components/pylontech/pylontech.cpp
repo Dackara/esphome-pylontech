@@ -311,7 +311,7 @@ static uint16_t explicit_error_bits(const std::string &state) {
   return errors;
 }
 
-static uint16_t errors_from_power_line(const PylontechPowerLine &line) {
+static uint16_t errors_from_power_line(const PylontechPowerLine &line, bool &unclassified_alarm_status) {
   static const uint16_t GENERAL_ALARM = 1U << 0;
   static const uint16_t HIGH_VOLTAGE = 1U << 1;
   static const uint16_t LOW_VOLTAGE = 1U << 2;
@@ -325,6 +325,7 @@ static uint16_t errors_from_power_line(const PylontechPowerLine &line) {
   static const uint16_t CELL_IMBALANCE = 1U << 12;
 
   uint16_t errors = 0;
+  unclassified_alarm_status = false;
   const std::string *voltage_states[] = {&line.voltage_state, &line.battery_voltage_state};
   for (const auto *state : voltage_states) {
     if (state_is_normal(*state))
@@ -341,6 +342,8 @@ static uint16_t errors_from_power_line(const PylontechPowerLine &line) {
       errors |= LOW_VOLTAGE;
     else if (state_identifies_alarm(*state))
       errors |= GENERAL_ALARM;
+    else
+      unclassified_alarm_status = true;
   }
 
   const int direction = operating_direction(line);
@@ -356,6 +359,8 @@ static uint16_t errors_from_power_line(const PylontechPowerLine &line) {
         errors |= HIGH_DISCHARGE_CURRENT;
       else if (state_identifies_alarm(line.current_state) || state_is_high(line.current_state))
         errors |= GENERAL_ALARM;
+      else
+        unclassified_alarm_status = true;
     }
   }
 
@@ -374,17 +379,22 @@ static uint16_t errors_from_power_line(const PylontechPowerLine &line) {
       errors |= direction > 0 ? LOW_CHARGE_TEMPERATURE : LOW_TEMPERATURE;
     else if (state_identifies_alarm(*state))
       errors |= GENERAL_ALARM;
+    else
+      unclassified_alarm_status = true;
   }
 
   const uint16_t base_errors = explicit_error_bits(line.base_state);
   errors |= base_errors;
-  if (!state_is_normal(line.system_alarm_state) && !equals_ignore_case(line.system_alarm_state, "unknown")) {
+  if (!state_is_normal(line.system_alarm_state)) {
     const uint16_t explicit_errors = explicit_error_bits(line.system_alarm_state);
     errors |= explicit_errors;
-    if (explicit_errors == 0 &&
-        (state_identifies_alarm(line.system_alarm_state) || state_reports_nonzero_mask(line.system_alarm_state) ||
-         state_is_high(line.system_alarm_state) || state_is_low(line.system_alarm_state)))
-      errors |= GENERAL_ALARM;
+    if (explicit_errors == 0) {
+      if (state_identifies_alarm(line.system_alarm_state) || state_reports_nonzero_mask(line.system_alarm_state) ||
+          state_is_high(line.system_alarm_state) || state_is_low(line.system_alarm_state))
+        errors |= GENERAL_ALARM;
+      else
+        unclassified_alarm_status = true;
+    }
   }
   if (errors == 0 && state_identifies_alarm(line.base_state))
     errors |= GENERAL_ALARM;
@@ -945,16 +955,12 @@ void PylontechBattery::set_getpwr_extrema_indices(int voltage_min, int voltage_m
 }
 
 void PylontechBattery::publish_operating_permissions(const PylontechPowerLine &line) const {
-  const uint16_t errors = errors_from_power_line(line);
+  bool unclassified_alarm_status;
+  const uint16_t errors = errors_from_power_line(line, unclassified_alarm_status);
   const bool core_states_available =
       alarm_status_available(line.voltage_state) && alarm_status_available(line.current_state) &&
       alarm_status_available(line.temperature_state);
-  const bool unclassified_alarm_status =
-      errors == 0 && (!state_is_normal(line.voltage_state) || !state_is_normal(line.current_state) ||
-                      !state_is_normal(line.temperature_state) || !state_is_normal(line.battery_voltage_state) ||
-                      !state_is_normal(line.battery_temperature_state) || !state_is_normal(line.mos_state) ||
-                      !state_is_normal(line.system_alarm_state));
-  if ((!core_states_available && errors == 0) || unclassified_alarm_status) {
+  if (errors == 0 && (!core_states_available || unclassified_alarm_status)) {
     this->publish_sensor_if_changed(this->errors_bitmask_sensor_, NAN);
     for (auto *sensor : {this->charging_allowed_binary_sensor_, this->discharging_allowed_binary_sensor_}) {
       if (sensor != nullptr && sensor->has_state())
@@ -978,7 +984,7 @@ void PylontechBattery::publish_operating_permissions(const PylontechPowerLine &l
   // Blocking both directions is conservative until the BMS reports Normal again.
   const bool inactive = equals_ignore_case(line.base_state, "sleep") || equals_ignore_case(line.base_state, "off") ||
                         equals_ignore_case(line.base_state, "shutdown");
-  if (!core_states_available || inactive || !state_is_normal(line.temperature_state) ||
+  if (!core_states_available || unclassified_alarm_status || inactive || !state_is_normal(line.temperature_state) ||
       !state_is_normal(line.battery_temperature_state) || !state_is_normal(line.mos_state)) {
     charging_allowed = false;
     discharging_allowed = false;

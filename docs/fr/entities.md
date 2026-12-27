@@ -90,26 +90,72 @@ Tous les capteurs de cette section nécessitent `battery: <adresse>`.
 | `temperature` | °C | Température principale du pack issue de PWR. |
 | `temperature_low` | °C | Température pack la plus basse indiquée par PWR. |
 | `temperature_high` | °C | Température pack la plus haute indiquée par PWR. |
+| `temperature_low_index` | index/count | Identifiant de la sonde la plus froide indiqué par les firmwares PWR récents (`Tlow.Id`). Reste indisponible avec l’ancien format PWR. |
+| `temperature_high_index` | index/count | Identifiant de la sonde la plus chaude indiqué par les firmwares PWR récents (`Thigh.Id`). Reste indisponible avec l’ancien format PWR. |
 | `cell_voltage_low` | V | Tension cellule la plus basse indiquée par PWR. |
 | `cell_voltage_high` | V | Tension cellule la plus haute indiquée par PWR. |
+| `cell_voltage_low_index` | index/count | Identifiant de la cellule la plus basse indiqué par les firmwares PWR récents (`Vlow.Id`). Reste indisponible avec l’ancien format PWR. |
+| `cell_voltage_high_index` | index/count | Identifiant de la cellule la plus haute indiqué par les firmwares PWR récents (`Vhigh.Id`). Reste indisponible avec l’ancien format PWR. |
 | `soc` | % | État de charge du pack. |
+| `battery_capacity` | Ah | Capacité nominale du module extraite du champ `Specification` renvoyé par INFO, par exemple `48V/50AH` ou `48V/100AH`. Nécessite `enable_info: true`. |
 | `coulomb` | % | Alias de compatibilité de `soc` ; ne pas déclarer les deux. |
-| `total_coulomb` | Ah | Valeur de capacité totale/pleine indiquée par PWR. |
-| `max_voltage` | V | Valeur de tension maximale indiquée par la batterie. |
-| `charge_times` | — | Compteur de charges indiqué par la batterie. |
-| `discharge_sec` | s | Durée de décharge cumulée indiquée par la batterie. |
-| `charge_sec` | s | Durée de charge cumulée indiquée par la batterie. |
+| `total_coulomb` | Ah | Valeur de capacité totale/pleine issue de la réponse PWR détaillée. Ce champ historique est disponible pour `battery: 1` en mode slave ; utiliser `battery_capacity` pour le polling master par module. |
+| `max_voltage` | V | Valeur de tension maximale issue de la réponse PWR détaillée, disponible pour `battery: 1` en mode slave. |
+| `charge_times` | — | Compteur de charges issu de la réponse PWR détaillée, disponible pour `battery: 1` en mode slave. |
+| `discharge_sec` | s | Durée de décharge cumulée issue de la réponse PWR détaillée, disponible pour `battery: 1` en mode slave. |
+| `charge_sec` | s | Durée de charge cumulée issue de la réponse PWR détaillée, disponible pour `battery: 1` en mode slave. |
 | `mos_temperature` | °C | Température des MOS. |
 | `device_address` | index/count | Adresse indiquée par la batterie. |
 | `cell_number` | index/count | Nombre de cellules indiqué par la batterie. |
 | `max_charge_current` | A | Courant de charge maximal indiqué par la batterie. |
 | `max_discharge_current` | A | Courant de décharge maximal indiqué par la batterie. |
 | `power` | W | Puissance pack calculée : tension pack multipliée par courant pack. |
+| `charging_power` | W | Partie positive de la puissance de charge ; sinon `0`. |
+| `discharging_power` | W | Valeur positive de la puissance de décharge ; sinon `0`. |
+| `errors_bitmask` | bitmask 16 bits | Masque d’erreurs YamBMS dérivé des états actifs PWR. `0` signifie qu’aucun état anormal pris en charge n’est actif ; voir le tableau ci-dessous. |
+| `cell_ovp` | V | Seuil OVP fourni par `configured_value`. Cette valeur de compatibilité n’est pas lue par le polling console actuel. |
+| `cell_uvp` | V | Seuil UVP fourni par `configured_value`. Cette valeur de compatibilité n’est pas lue par le polling console actuel. |
+| `balance_trigger_voltage` | V | Delta de tension qui déclenche l’équilibrage, fourni par `configured_value`. Ce n’est ni la tension de début d’équilibrage ni le delta instantané. |
 | `missing_capacity` | Ah | Capacité calculée nécessaire pour atteindre la charge complète. |
 | `remaining_energy` | Wh | Énergie restante estimée du pack. |
 | `missing_energy` | Wh | Énergie estimée nécessaire pour atteindre la charge complète. |
 | `charge_time_seconds` | s | Temps estimé avant charge complète à partir du courant et de la capacité. Publie `0` lorsque le pack ne charge pas ou lorsque le courant est inférieur à 1 A. |
 | `discharge_time_seconds` | s | Autonomie de décharge estimée à partir du courant et de la capacité. Publie `0` lorsque le pack ne décharge pas ou lorsque le courant est inférieur à 1 A. |
+
+Les trois seuils de compatibilité sont obligatoires uniquement si leurs capteurs sont déclarés. Ils sont configurés séparément pour chaque module :
+
+```yaml
+sensor:
+  - platform: pylontech
+    pylontech_id: pylon
+    battery: 1
+    cell_ovp:
+      name: "Battery 1 Cell OVP"
+      configured_value: 3.650
+    cell_uvp:
+      name: "Battery 1 Cell UVP"
+      configured_value: 2.800
+    balance_trigger_voltage:
+      name: "Battery 1 Balance Trigger Voltage"
+      configured_value: 0.030
+```
+
+Les nombres ci-dessus sont des exemples à vérifier pour le modèle et le firmware utilisés. Le composant refuse une valeur UVP supérieure ou égale à l’OVP.
+
+### Masque d’erreurs YamBMS
+
+| Bit | Signification | Source Pylontech utilisée |
+| --- | --- | --- |
+| 0 | Alarme générale | `Base.St` ou `SysAlarm.St` anormal, ou état non reconnu. |
+| 1 | Tension batterie haute | État de tension `High`, `OV` ou `HV`. |
+| 2 | Tension batterie basse | État de tension `Low`, `UV` ou `LV`. |
+| 3-6 | Températures haute/basse, charge ou batterie | États température, séparés selon le sens de fonctionnement lorsque celui-ci est connu. |
+| 7-8 | Surintensité décharge/charge | État courant anormal, séparé selon `COC`/`DOC`, `Base.St` ou le signe du courant. |
+| 9 | Contacteur | Non produit : aucune donnée équivalente n’est démontrée dans PWR. |
+| 10 | Court-circuit | État courant explicite `SC` ou `short`. |
+| 11 | Erreur interne BMS | État système explicite `BMIC`, `Mosfail` ou `internal`. |
+| 12 | Déséquilibre cellule | État explicite contenant `imbalance` ou `diff` ; le delta normal des cellules ne crée pas seul une alarme. |
+| 13-15 | Réservés | Toujours à zéro. |
 
 ## Capteurs GETPWR par batterie
 
@@ -125,11 +171,15 @@ Activez `enable_getpwr: true` pour une actualisation automatique.
 | `getpwr_tail_1` | — | Premier champ numérique de fin renvoyé par GETPWR. |
 | `getpwr_cycle` | — | Alias de compatibilité de `getpwr_tail_2` ; ne pas déclarer les deux. |
 | `getpwr_tail_2` | — | Second champ numérique de fin renvoyé par GETPWR. Sa signification exacte peut varier selon le firmware. |
-| `getpwr_cell_voltage_delta` | V | Écart entre la tension cellule maximale et minimale trouvée dans GETPWR. |
+| `getpwr_cell_voltage_delta` | V | Écart `Vmax - Vmin` entre les cellules trouvé dans GETPWR ; c’est le delta de cellules utilisable pour le suivi de l’équilibrage du module. |
 | `getpwr_cell_voltage_min` | V | Tension cellule minimale trouvée dans GETPWR. |
 | `getpwr_cell_voltage_max` | V | Tension cellule maximale trouvée dans GETPWR. |
 | `getpwr_cell_voltage_min_index` | index/count | Index de la cellule ayant la tension minimale GETPWR. |
 | `getpwr_cell_voltage_max_index` | index/count | Index de la cellule ayant la tension maximale GETPWR. |
+| `getpwr_cell_temperature_min` | °C | Température minimale des lignes cellule trouvée dans GETPWR. |
+| `getpwr_cell_temperature_max` | °C | Température maximale des lignes cellule trouvée dans GETPWR. |
+| `getpwr_cell_temperature_min_index` | index/count | Index de ligne cellule contenant la température minimale GETPWR. Cet index n’est pas garanti comme numéro physique de sonde. |
+| `getpwr_cell_temperature_max_index` | index/count | Index de ligne cellule contenant la température maximale GETPWR. Cet index n’est pas garanti comme numéro physique de sonde. |
 
 ## Capteurs par batterie dérivés de BAT
 
@@ -229,6 +279,11 @@ Les noms STAT restent proches des libellés employés par le firmware batterie. 
 | --- | --- | --- |
 | `protocol_online` | système | État global de la communication protocole. Il passe en ligne après une réponse complète valide et hors ligne après plusieurs échecs. |
 | `battery_online` | batterie | État de présence de l’adresse batterie sélectionnée. Une batterie passe hors ligne après trois cycles de présence sans avoir été vue. |
+| `equalizing` | batterie | Vrai lorsqu’au moins une ligne BAT indique un état d’équilibrage non normal. Mis à jour uniquement après une réponse BAT complète contenant un champ d’équilibrage et nécessite `enable_bat: true` ; sans ce champ, l’entité reste indisponible au lieu de publier un faux arrêt. |
+| `charging_allowed` | batterie | Autorisation de charge dérivée des états de tension, courant, température et alarme PWR. Elle n’est pas déduite du fait que la batterie charge actuellement. Une alarme ambiguë bloque la charge par prudence. |
+| `discharging_allowed` | batterie | Autorisation de décharge dérivée des états de tension, courant, température et alarme PWR. Elle n’est pas déduite du fait que la batterie décharge actuellement. Une alarme ambiguë bloque la décharge par prudence. |
+
+Les deux entités d’autorisation sont des indicateurs conservateurs compatibles YamBMS. Le tableau `pwr` non indexé ne fournit pas séparément l’état ON/OFF du MOSFET de charge et de celui de décharge ; ces entités ne doivent donc pas être présentées comme des mesures directes des MOSFET.
 
 ## Text sensors
 
@@ -265,9 +320,10 @@ Les noms STAT restent proches des libellés employés par le firmware batterie. 
 | `specification` | batterie / INFO | Chaîne de spécification de la batterie. |
 | `epon_port_rate` | batterie / INFO | Vitesse du port EPON indiquée par INFO. |
 | `console_port_rate` | batterie / INFO | Vitesse du port console indiquée par INFO. |
-| `battery_voltage_state` | batterie / BAT | État de tension batterie issu de BAT. |
-| `battery_temperature_state` | batterie / BAT | État de température batterie issu de BAT. |
-| `mos_state` | batterie / BAT | État des MOS issu de BAT. |
+| `battery_voltage_state` | batterie / PWR | État de tension batterie issu de la fin de ligne PWR (`B.V.St`). |
+| `battery_temperature_state` | batterie / PWR | État de température batterie issu de la fin de ligne PWR (`B.T.St`). |
+| `mos_state` | batterie / PWR | État de température MOS issu de PWR (`M.T.St`) ; ce champ ne représente pas directement l’état ON/OFF des MOSFET de charge et de décharge. |
+| `system_alarm_state` | batterie / PWR | État d’alarme système (`SysAlarm.St`) présent dans le format PWR récent. |
 | `cell_voltage_states` | liste batterie | Une entité d’état de tension par cellule déclarée. |
 | `cell_temperature_states` | liste batterie | Une entité d’état de température par cellule déclarée. |
 | `bat_cell_balance_states` | liste batterie | Une entité d’état d’équilibrage par cellule déclarée. |

@@ -149,18 +149,44 @@ sensor:
       name: "Pylontech Battery 1 Current"
     power:
       name: "Pylontech Battery 1 Power"
+    charging_power:
+      name: "Pylontech Battery 1 Charging Power"
+    discharging_power:
+      name: "Pylontech Battery 1 Discharging Power"
+    errors_bitmask:
+      name: "Pylontech Battery 1 YamBMS Errors Bitmask"
+    # Configuration inputs, not values read from the console protocol.
+    cell_ovp:
+      name: "Pylontech Battery 1 Cell OVP"
+      configured_value: 3.650
+    cell_uvp:
+      name: "Pylontech Battery 1 Cell UVP"
+      configured_value: 2.800
+    balance_trigger_voltage:
+      name: "Pylontech Battery 1 Balance Trigger Voltage"
+      configured_value: 0.030
     temperature:
       name: "Pylontech Battery 1 Temperature"
     temperature_low:
       name: "Pylontech Battery 1 Temperature Low"
     temperature_high:
       name: "Pylontech Battery 1 Temperature High"
+    temperature_low_index:
+      name: "Pylontech Battery 1 Temperature Low Index"
+    temperature_high_index:
+      name: "Pylontech Battery 1 Temperature High Index"
     cell_voltage_low:
       name: "Pylontech Battery 1 Cell Voltage Low"
     cell_voltage_high:
       name: "Pylontech Battery 1 Cell Voltage High"
+    cell_voltage_low_index:
+      name: "Pylontech Battery 1 Cell Voltage Low Index"
+    cell_voltage_high_index:
+      name: "Pylontech Battery 1 Cell Voltage High Index"
     soc:
       name: "Pylontech Battery 1 SOC"
+    battery_capacity:
+      name: "Pylontech Battery 1 Battery Capacity"
     total_coulomb:
       name: "Pylontech Battery 1 Total Coulomb"
     missing_capacity:
@@ -213,6 +239,14 @@ sensor:
       name: "Pylontech Battery 1 Getpwr Cell Voltage Min Index"
     getpwr_cell_voltage_max_index:
       name: "Pylontech Battery 1 Getpwr Cell Voltage Max Index"
+    getpwr_cell_temperature_min:
+      name: "Pylontech Battery 1 Getpwr Cell Temperature Min"
+    getpwr_cell_temperature_max:
+      name: "Pylontech Battery 1 Getpwr Cell Temperature Max"
+    getpwr_cell_temperature_min_index:
+      name: "Pylontech Battery 1 Getpwr Cell Temperature Min Index"
+    getpwr_cell_temperature_max_index:
+      name: "Pylontech Battery 1 Getpwr Cell Temperature Max Index"
     bat_cell_current_delta:
       name: "Pylontech Battery 1 BAT Cell Current Delta"
     stat_cycle_count:
@@ -431,6 +465,12 @@ binary_sensor:
     battery: 1
     battery_online:
       name: "Pylontech Battery 1 Online"
+    equalizing:
+      name: "Pylontech Battery 1 Equalizing"
+    charging_allowed:
+      name: "Pylontech Battery 1 Charging Allowed"
+    discharging_allowed:
+      name: "Pylontech Battery 1 Discharging Allowed"
 
 text_sensor:
   - platform: pylontech
@@ -507,6 +547,8 @@ text_sensor:
       name: "Pylontech Battery 1 Battery Temperature State"
     mos_state:
       name: "Pylontech Battery 1 MOS State"
+    system_alarm_state:
+      name: "Pylontech Battery 1 System Alarm State"
     cell_voltage_states:
       - name: "Pylontech Battery 1 Cell Voltage State 01"
       - name: "Pylontech Battery 1 Cell Voltage State 02"

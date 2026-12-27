@@ -9,6 +9,7 @@ This documentation complements the main README. It is organized by task so that 
 | [Installation](installation.md) | Hardware requirements, console connection, ESPHome external component and first startup. |
 | [Configuration](configuration.md) | Every public parent option and the role of each polling family. |
 | [Entities](entities.md) | Public system, battery, cell, text, binary, button and switch entities. |
+| [YamBMS compatibility](yambms.md) | Purpose and origin of the 26 per-module inputs expected by YamBMS. |
 | [Commands](commands.md) | `pwrsys`, `pwr`, `getpwr`, `info`, `stat`, `bat`, `soh` and the maintenance controls. |
 | [Examples](examples.md) | How to choose between minimal, recommended, multi-battery and full examples. |
 | [Packages](packages.md) | Reusable package structure for one, two, three or more batteries. |

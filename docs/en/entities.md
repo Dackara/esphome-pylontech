@@ -90,26 +90,72 @@ All sensors in this section require `battery: <address>`.
 | `temperature` | °C | Main pack temperature from PWR. |
 | `temperature_low` | °C | Lowest pack temperature reported by PWR. |
 | `temperature_high` | °C | Highest pack temperature reported by PWR. |
+| `temperature_low_index` | index/count | Coldest probe identifier reported by recent PWR firmware (`Tlow.Id`). Remains unavailable with the legacy PWR format. |
+| `temperature_high_index` | index/count | Hottest probe identifier reported by recent PWR firmware (`Thigh.Id`). Remains unavailable with the legacy PWR format. |
 | `cell_voltage_low` | V | Lowest cell voltage reported by PWR. |
 | `cell_voltage_high` | V | Highest cell voltage reported by PWR. |
+| `cell_voltage_low_index` | index/count | Lowest-cell identifier reported by recent PWR firmware (`Vlow.Id`). Remains unavailable with the legacy PWR format. |
+| `cell_voltage_high_index` | index/count | Highest-cell identifier reported by recent PWR firmware (`Vhigh.Id`). Remains unavailable with the legacy PWR format. |
 | `soc` | % | Pack state of charge. |
+| `battery_capacity` | Ah | Nominal module capacity parsed from the `Specification` field returned by INFO, for example `48V/50AH` or `48V/100AH`. Requires `enable_info: true`. |
 | `coulomb` | % | Compatibility alias for `soc`; do not declare both. |
-| `total_coulomb` | Ah | Total/full capacity value reported by PWR. |
-| `max_voltage` | V | Maximum voltage value reported by the battery. |
-| `charge_times` | — | Charge-count value reported by the battery. |
-| `discharge_sec` | s | Accumulated discharge-time value reported by the battery. |
-| `charge_sec` | s | Accumulated charge-time value reported by the battery. |
+| `total_coulomb` | Ah | Total/full capacity from the detailed PWR response. This legacy field is available for `battery: 1` in slave mode; use `battery_capacity` for per-module master polling. |
+| `max_voltage` | V | Maximum voltage from the detailed PWR response, available for `battery: 1` in slave mode. |
+| `charge_times` | — | Charge-count value from the detailed PWR response, available for `battery: 1` in slave mode. |
+| `discharge_sec` | s | Accumulated discharge time from the detailed PWR response, available for `battery: 1` in slave mode. |
+| `charge_sec` | s | Accumulated charge time from the detailed PWR response, available for `battery: 1` in slave mode. |
 | `mos_temperature` | °C | MOS temperature. |
 | `device_address` | index/count | Address reported by the battery. |
 | `cell_number` | index/count | Number of cells reported by the battery. |
 | `max_charge_current` | A | Maximum charge current reported by the battery. |
 | `max_discharge_current` | A | Maximum discharge current reported by the battery. |
 | `power` | W | Derived pack power: pack voltage multiplied by pack current. |
+| `charging_power` | W | Positive charging part of pack power; otherwise `0`. |
+| `discharging_power` | W | Positive magnitude of the discharging part of pack power; otherwise `0`. |
+| `errors_bitmask` | 16-bit bitmask | YamBMS error mask derived from active PWR states. `0` means no supported abnormal state is active; see the table below. |
+| `cell_ovp` | V | OVP threshold supplied through `configured_value`. This compatibility value is not read by the current console polling. |
+| `cell_uvp` | V | UVP threshold supplied through `configured_value`. This compatibility value is not read by the current console polling. |
+| `balance_trigger_voltage` | V | Cell-voltage delta which triggers balancing, supplied through `configured_value`. It is neither the balancing start voltage nor the live cell delta. |
 | `missing_capacity` | Ah | Derived capacity required to reach full charge. |
 | `remaining_energy` | Wh | Estimated remaining energy for the pack. |
 | `missing_energy` | Wh | Estimated energy required to reach full charge. |
 | `charge_time_seconds` | s | Estimated time to full charge using current and capacity. Publishes `0` when the pack is not charging or current is below 1 A. |
 | `discharge_time_seconds` | s | Estimated remaining discharge time using current and capacity. Publishes `0` when the pack is not discharging or current is below 1 A. |
+
+The three compatibility thresholds are required only when their sensors are declared. They are configured independently for each module:
+
+```yaml
+sensor:
+  - platform: pylontech
+    pylontech_id: pylon
+    battery: 1
+    cell_ovp:
+      name: "Battery 1 Cell OVP"
+      configured_value: 3.650
+    cell_uvp:
+      name: "Battery 1 Cell UVP"
+      configured_value: 2.800
+    balance_trigger_voltage:
+      name: "Battery 1 Balance Trigger Voltage"
+      configured_value: 0.030
+```
+
+The numbers above are examples to verify against the installed model and firmware. The component rejects a UVP value greater than or equal to OVP.
+
+### YamBMS error mask
+
+| Bit | Meaning | Pylontech source used |
+| --- | --- | --- |
+| 0 | General alarm | Abnormal `Base.St` or `SysAlarm.St`, or an unrecognized state. |
+| 1 | Battery high voltage | Voltage state `High`, `OV` or `HV`. |
+| 2 | Battery low voltage | Voltage state `Low`, `UV` or `LV`. |
+| 3-6 | High/low battery or charge temperature | Temperature states, split by operating direction when known. |
+| 7-8 | High discharge/charge current | Abnormal current state, split using `COC`/`DOC`, `Base.St` or current sign. |
+| 9 | Contactor | Not produced: no equivalent PWR signal has been demonstrated. |
+| 10 | Short circuit | Explicit `SC` or `short` current state. |
+| 11 | BMS internal error | Explicit `BMIC`, `Mosfail` or `internal` system state. |
+| 12 | Cell imbalance | Explicit state containing `imbalance` or `diff`; ordinary cell spread alone does not create an alarm. |
+| 13-15 | Reserved | Always zero. |
 
 ## GETPWR per-battery sensors
 
@@ -125,11 +171,15 @@ Enable `enable_getpwr: true` for automatic refresh.
 | `getpwr_tail_1` | — | First trailing numeric field returned by GETPWR. |
 | `getpwr_cycle` | — | Compatibility alias for `getpwr_tail_2`; do not declare both. |
 | `getpwr_tail_2` | — | Second trailing numeric field returned by GETPWR. Its exact meaning can vary with firmware. |
-| `getpwr_cell_voltage_delta` | V | Difference between the maximum and minimum cell voltage found in GETPWR. |
+| `getpwr_cell_voltage_delta` | V | Per-module `Vmax - Vmin` cell spread found in GETPWR; this is the cell delta suitable for balancing monitoring. |
 | `getpwr_cell_voltage_min` | V | Minimum cell voltage found in GETPWR. |
 | `getpwr_cell_voltage_max` | V | Maximum cell voltage found in GETPWR. |
 | `getpwr_cell_voltage_min_index` | index/count | Index of the cell containing the GETPWR minimum voltage. |
 | `getpwr_cell_voltage_max_index` | index/count | Index of the cell containing the GETPWR maximum voltage. |
+| `getpwr_cell_temperature_min` | °C | Minimum cell-row temperature found in GETPWR. |
+| `getpwr_cell_temperature_max` | °C | Maximum cell-row temperature found in GETPWR. |
+| `getpwr_cell_temperature_min_index` | index/count | Cell-row index containing the GETPWR minimum temperature. This is the index reported by the table, not a guaranteed physical probe number. |
+| `getpwr_cell_temperature_max_index` | index/count | Cell-row index containing the GETPWR maximum temperature. This is the index reported by the table, not a guaranteed physical probe number. |
 
 ## BAT-derived per-battery sensors
 
@@ -229,6 +279,11 @@ STAT names are kept close to the labels used by battery firmware. Several names 
 | --- | --- | --- |
 | `protocol_online` | system | Global protocol connectivity state. It becomes online after a complete valid response and returns offline after repeated failures. |
 | `battery_online` | battery | Presence state for the selected battery address. A battery is marked offline after three presence cycles without being seen. |
+| `equalizing` | battery | True when at least one BAT row reports a non-normal balance state. Updated only after a complete BAT response containing a balance field and requires `enable_bat: true`; without that field, the entity remains unavailable instead of publishing a false inactive state. |
+| `charging_allowed` | battery | Charge permission derived from PWR voltage, current, temperature and alarm states. It is not inferred from whether the battery is currently charging. An ambiguous alarm blocks charge conservatively. |
+| `discharging_allowed` | battery | Discharge permission derived from PWR voltage, current, temperature and alarm states. It is not inferred from whether the battery is currently discharging. An ambiguous alarm blocks discharge conservatively. |
+
+The two permission entities are conservative YamBMS-compatible proxies. The unindexed `pwr` table does not expose separate charge-FET and discharge-FET ON/OFF flags, so these entities must not be described as direct MOSFET measurements.
 
 ## Text sensors
 
@@ -265,9 +320,10 @@ STAT names are kept close to the labels used by battery firmware. Several names 
 | `specification` | battery / INFO | Battery specification string. |
 | `epon_port_rate` | battery / INFO | EPON port rate reported by INFO. |
 | `console_port_rate` | battery / INFO | Console port rate reported by INFO. |
-| `battery_voltage_state` | battery / BAT | Battery voltage state from BAT. |
-| `battery_temperature_state` | battery / BAT | Battery temperature state from BAT. |
-| `mos_state` | battery / BAT | MOS state from BAT. |
+| `battery_voltage_state` | battery / PWR | Battery voltage state from the PWR row tail (`B.V.St`). |
+| `battery_temperature_state` | battery / PWR | Battery temperature state from the PWR row tail (`B.T.St`). |
+| `mos_state` | battery / PWR | MOS temperature state from PWR (`M.T.St`); this field is not the direct ON/OFF state of the charge and discharge MOSFETs. |
+| `system_alarm_state` | battery / PWR | System alarm state (`SysAlarm.St`) available in the recent PWR format. |
 | `cell_voltage_states` | battery list | One voltage-state text entity per declared cell. |
 | `cell_temperature_states` | battery list | One temperature-state text entity per declared cell. |
 | `bat_cell_balance_states` | battery list | One balance-state text entity per declared cell. |

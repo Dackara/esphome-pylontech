@@ -44,6 +44,7 @@ CONF_BAT_RESPONSE = "bat_response"
 CONF_BATTERY_VOLTAGE_STATE = "battery_voltage_state"
 CONF_BATTERY_TEMPERATURE_STATE = "battery_temperature_state"
 CONF_MOS_STATE = "mos_state"
+CONF_SYSTEM_ALARM_STATE = "system_alarm_state"
 CONF_CELL_VOLTAGE_STATES = "cell_voltage_states"
 CONF_CELL_TEMPERATURE_STATES = "cell_temperature_states"
 CONF_BAT_CELL_BALANCE_STATES = "bat_cell_balance_states"
@@ -88,6 +89,7 @@ TEXT_SENSORS = {
     CONF_BATTERY_VOLTAGE_STATE: "set_battery_voltage_state_text_sensor",
     CONF_BATTERY_TEMPERATURE_STATE: "set_battery_temperature_state_text_sensor",
     CONF_MOS_STATE: "set_mos_state_text_sensor",
+    CONF_SYSTEM_ALARM_STATE: "set_system_alarm_state_text_sensor",
 }
 
 SYSTEM_TEXT_SENSORS = {

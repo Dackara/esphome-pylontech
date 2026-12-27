@@ -456,6 +456,7 @@ Un package permet de définir une fois les entités système ou batterie, puis d
 | [Installation](docs/fr/installation.md) | Matériel, câblage console, UART et premier démarrage. |
 | [Référence de configuration](docs/fr/configuration.md) | Toutes les options publiques du composant parent et leurs valeurs par défaut. |
 | [Référence des entités](docs/fr/entities.md) | Tous les capteurs, text sensors, binary sensors, boutons et switchs publics. |
+| [Compatibilité YamBMS](docs/fr/yambms.md) | Fonction et origine des 26 entrées par module demandées par YamBMS. |
 | [Commandes et polling](docs/fr/commands.md) | `pwrsys`, `pwr`, `getpwr`, `info`, `stat`, `bat` et `soh`. |
 | [Exemples](docs/fr/examples.md) | Choisir entre les exemples minimal, recommandé, multi-batteries et complet. |
 | [Packages](docs/fr/packages.md) | Modèles de packages réutilisables pour une ou plusieurs batteries. |

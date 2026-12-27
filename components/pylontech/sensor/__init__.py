@@ -29,9 +29,14 @@ from .. import (
 
 CONF_TEMPERATURE_LOW = "temperature_low"
 CONF_TEMPERATURE_HIGH = "temperature_high"
+CONF_TEMPERATURE_LOW_INDEX = "temperature_low_index"
+CONF_TEMPERATURE_HIGH_INDEX = "temperature_high_index"
 CONF_CELL_VOLTAGE_LOW = "cell_voltage_low"
 CONF_CELL_VOLTAGE_HIGH = "cell_voltage_high"
+CONF_CELL_VOLTAGE_LOW_INDEX = "cell_voltage_low_index"
+CONF_CELL_VOLTAGE_HIGH_INDEX = "cell_voltage_high_index"
 CONF_SOC = "soc"
+CONF_BATTERY_CAPACITY = "battery_capacity"
 CONF_COULOMB = "coulomb"
 CONF_TOTAL_COULOMB = "total_coulomb"
 CONF_MAX_VOLTAGE = "max_voltage"
@@ -77,7 +82,18 @@ CONF_GETPWR_CELL_VOLTAGE_MIN = "getpwr_cell_voltage_min"
 CONF_GETPWR_CELL_VOLTAGE_MAX = "getpwr_cell_voltage_max"
 CONF_GETPWR_CELL_VOLTAGE_MIN_INDEX = "getpwr_cell_voltage_min_index"
 CONF_GETPWR_CELL_VOLTAGE_MAX_INDEX = "getpwr_cell_voltage_max_index"
+CONF_GETPWR_CELL_TEMPERATURE_MIN = "getpwr_cell_temperature_min"
+CONF_GETPWR_CELL_TEMPERATURE_MAX = "getpwr_cell_temperature_max"
+CONF_GETPWR_CELL_TEMPERATURE_MIN_INDEX = "getpwr_cell_temperature_min_index"
+CONF_GETPWR_CELL_TEMPERATURE_MAX_INDEX = "getpwr_cell_temperature_max_index"
 CONF_POWER = "power"
+CONF_CHARGING_POWER = "charging_power"
+CONF_DISCHARGING_POWER = "discharging_power"
+CONF_ERRORS_BITMASK = "errors_bitmask"
+CONF_CELL_OVP = "cell_ovp"
+CONF_CELL_UVP = "cell_uvp"
+CONF_BALANCE_TRIGGER_VOLTAGE = "balance_trigger_voltage"
+CONF_CONFIGURED_VALUE = "configured_value"
 CONF_MISSING_CAPACITY = "missing_capacity"
 CONF_REMAINING_ENERGY = "remaining_energy"
 CONF_MISSING_ENERGY = "missing_energy"
@@ -250,6 +266,14 @@ SENSORS = {
             state_class=STATE_CLASS_MEASUREMENT,
         ),
     ),
+    CONF_TEMPERATURE_LOW_INDEX: (
+        "set_temperature_low_index_sensor",
+        sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT),
+    ),
+    CONF_TEMPERATURE_HIGH_INDEX: (
+        "set_temperature_high_index_sensor",
+        sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT),
+    ),
     CONF_CELL_VOLTAGE_LOW: (
         "set_cell_voltage_low_sensor",
         sensor.sensor_schema(
@@ -267,6 +291,14 @@ SENSORS = {
             device_class=DEVICE_CLASS_VOLTAGE,
             state_class=STATE_CLASS_MEASUREMENT,
         ),
+    ),
+    CONF_CELL_VOLTAGE_LOW_INDEX: (
+        "set_cell_voltage_low_index_sensor",
+        sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT),
+    ),
+    CONF_CELL_VOLTAGE_HIGH_INDEX: (
+        "set_cell_voltage_high_index_sensor",
+        sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT),
     ),
     CONF_SOC: (
         "set_soc_sensor",
@@ -437,7 +469,18 @@ SENSORS = {
     CONF_GETPWR_CELL_VOLTAGE_MAX: ("set_getpwr_cell_voltage_max_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_VOLT, accuracy_decimals=3, device_class=DEVICE_CLASS_VOLTAGE, state_class=STATE_CLASS_MEASUREMENT)),
     CONF_GETPWR_CELL_VOLTAGE_MIN_INDEX: ("set_getpwr_cell_voltage_min_index_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
     CONF_GETPWR_CELL_VOLTAGE_MAX_INDEX: ("set_getpwr_cell_voltage_max_index_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_GETPWR_CELL_TEMPERATURE_MIN: ("set_getpwr_cell_temperature_min_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_CELSIUS, accuracy_decimals=1, device_class=DEVICE_CLASS_TEMPERATURE, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_GETPWR_CELL_TEMPERATURE_MAX: ("set_getpwr_cell_temperature_max_sensor", sensor.sensor_schema(unit_of_measurement=UNIT_CELSIUS, accuracy_decimals=1, device_class=DEVICE_CLASS_TEMPERATURE, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_GETPWR_CELL_TEMPERATURE_MIN_INDEX: ("set_getpwr_cell_temperature_min_index_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_GETPWR_CELL_TEMPERATURE_MAX_INDEX: ("set_getpwr_cell_temperature_max_index_sensor", sensor.sensor_schema(accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT)),
     CONF_POWER: ("set_power_sensor", sensor.sensor_schema(unit_of_measurement="W", accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_CHARGING_POWER: ("set_charging_power_sensor", sensor.sensor_schema(unit_of_measurement="W", accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_DISCHARGING_POWER: ("set_discharging_power_sensor", sensor.sensor_schema(unit_of_measurement="W", accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT)),
+    CONF_ERRORS_BITMASK: (
+        "set_errors_bitmask_sensor",
+        sensor.sensor_schema(accuracy_decimals=0, entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    ),
+    CONF_BATTERY_CAPACITY: ("set_battery_capacity_sensor", sensor.sensor_schema(unit_of_measurement="Ah", accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT)),
     CONF_MISSING_CAPACITY: ("set_missing_capacity_sensor", sensor.sensor_schema(unit_of_measurement="Ah", accuracy_decimals=3, state_class=STATE_CLASS_MEASUREMENT)),
     CONF_REMAINING_ENERGY: ("set_remaining_energy_sensor", sensor.sensor_schema(unit_of_measurement="Wh", accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT)),
     CONF_MISSING_ENERGY: ("set_missing_energy_sensor", sensor.sensor_schema(unit_of_measurement="Wh", accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT)),
@@ -466,6 +509,36 @@ SENSORS = {
             accuracy_decimals=3,
             state_class=STATE_CLASS_MEASUREMENT,
         ),
+    ),
+}
+
+CONFIGURED_VOLTAGE_SENSORS = {
+    CONF_CELL_OVP: (
+        "set_cell_ovp_sensor",
+        sensor.sensor_schema(
+            unit_of_measurement=UNIT_VOLT,
+            accuracy_decimals=3,
+            device_class=DEVICE_CLASS_VOLTAGE,
+            state_class=STATE_CLASS_MEASUREMENT,
+        ).extend({cv.Required(CONF_CONFIGURED_VALUE): cv.float_range(min=2.0, max=5.0)}),
+    ),
+    CONF_CELL_UVP: (
+        "set_cell_uvp_sensor",
+        sensor.sensor_schema(
+            unit_of_measurement=UNIT_VOLT,
+            accuracy_decimals=3,
+            device_class=DEVICE_CLASS_VOLTAGE,
+            state_class=STATE_CLASS_MEASUREMENT,
+        ).extend({cv.Required(CONF_CONFIGURED_VALUE): cv.float_range(min=1.0, max=4.0)}),
+    ),
+    CONF_BALANCE_TRIGGER_VOLTAGE: (
+        "set_balance_trigger_voltage_sensor",
+        sensor.sensor_schema(
+            unit_of_measurement=UNIT_VOLT,
+            accuracy_decimals=3,
+            device_class=DEVICE_CLASS_VOLTAGE,
+            state_class=STATE_CLASS_MEASUREMENT,
+        ).extend({cv.Required(CONF_CONFIGURED_VALUE): cv.float_range(min=0.001, max=1.0)}),
     ),
 }
 
@@ -542,6 +615,7 @@ SYSTEM_SENSORS = {
 def validate_sensor_config(config):
     has_battery_sensors = (
         any(key in config for key in SENSORS)
+        or any(key in config for key in CONFIGURED_VOLTAGE_SENSORS)
         or any(key in config for key in STAT_SENSOR_FIELDS)
         or CONF_CELL_VOLTAGES in config
         or CONF_CELLS in config
@@ -575,6 +649,12 @@ def validate_sensor_config(config):
     if CONF_CELL_VOLTAGES in config and CONF_CELLS in config:
         raise cv.Invalid(f"Use either {CONF_CELL_VOLTAGES} or {CONF_CELLS}, not both")
 
+    if CONF_CELL_OVP in config and CONF_CELL_UVP in config:
+        ovp = config[CONF_CELL_OVP][CONF_CONFIGURED_VALUE]
+        uvp = config[CONF_CELL_UVP][CONF_CONFIGURED_VALUE]
+        if uvp >= ovp:
+            raise cv.Invalid("cell_uvp configured_value must be lower than cell_ovp configured_value")
+
     return config
 
 
@@ -583,6 +663,8 @@ _BASE_CONFIG_SCHEMA = PYLONTECH_COMPONENT_SCHEMA.extend(
         cv.GenerateID(): cv.declare_id(PylontechBattery),
     }
 ).extend({cv.Optional(key): schema for key, (_, schema) in SENSORS.items()}).extend(
+    {cv.Optional(key): schema for key, (_, schema) in CONFIGURED_VOLTAGE_SENSORS.items()}
+).extend(
     {cv.Optional(key): schema for key, (_, schema) in STAT_SENSOR_FIELDS.items()}
 ).extend(
     {
@@ -673,6 +755,7 @@ async def to_code(config):
     parent = await cg.get_variable(config[CONF_PYLONTECH_ID])
     has_battery_sensors = (
         any(key in config for key in SENSORS)
+        or any(key in config for key in CONFIGURED_VOLTAGE_SENSORS)
         or any(key in config for key in STAT_SENSOR_FIELDS)
         or CONF_CELL_VOLTAGES in config
         or CONF_CELLS in config
@@ -690,6 +773,15 @@ async def to_code(config):
             if key in config:
                 sens = await sensor.new_sensor(config[key])
                 cg.add(getattr(battery, setter)(sens))
+
+        for key, (setter, _) in CONFIGURED_VOLTAGE_SENSORS.items():
+            if key in config:
+                sens = await sensor.new_sensor(config[key])
+                cg.add(
+                    getattr(battery, setter)(
+                        sens, config[key][CONF_CONFIGURED_VALUE]
+                    )
+                )
 
         for key, (field, _) in STAT_SENSOR_FIELDS.items():
             if key in config:

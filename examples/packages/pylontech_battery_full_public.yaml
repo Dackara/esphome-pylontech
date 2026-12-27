@@ -11,18 +11,44 @@ sensor:
       name: ${prefix} Current
     power:
       name: ${prefix} Power
+    charging_power:
+      name: ${prefix} Charging Power
+    discharging_power:
+      name: ${prefix} Discharging Power
+    errors_bitmask:
+      name: ${prefix} YamBMS Errors Bitmask
+    # Configuration inputs, not values read from the console protocol.
+    cell_ovp:
+      name: ${prefix} Cell OVP
+      configured_value: 3.650
+    cell_uvp:
+      name: ${prefix} Cell UVP
+      configured_value: 2.800
+    balance_trigger_voltage:
+      name: ${prefix} Balance Trigger Voltage
+      configured_value: 0.030
     temperature:
       name: ${prefix} Temperature
     temperature_low:
       name: ${prefix} Temperature Low
     temperature_high:
       name: ${prefix} Temperature High
+    temperature_low_index:
+      name: ${prefix} Temperature Low Index
+    temperature_high_index:
+      name: ${prefix} Temperature High Index
     cell_voltage_low:
       name: ${prefix} Cell Voltage Low
     cell_voltage_high:
       name: ${prefix} Cell Voltage High
+    cell_voltage_low_index:
+      name: ${prefix} Cell Voltage Low Index
+    cell_voltage_high_index:
+      name: ${prefix} Cell Voltage High Index
     soc:
       name: ${prefix} SOC
+    battery_capacity:
+      name: ${prefix} Battery Capacity
     total_coulomb:
       name: ${prefix} Total Coulomb
     missing_capacity:
@@ -75,6 +101,14 @@ sensor:
       name: ${prefix} Getpwr Cell Voltage Min Index
     getpwr_cell_voltage_max_index:
       name: ${prefix} Getpwr Cell Voltage Max Index
+    getpwr_cell_temperature_min:
+      name: ${prefix} Getpwr Cell Temperature Min
+    getpwr_cell_temperature_max:
+      name: ${prefix} Getpwr Cell Temperature Max
+    getpwr_cell_temperature_min_index:
+      name: ${prefix} Getpwr Cell Temperature Min Index
+    getpwr_cell_temperature_max_index:
+      name: ${prefix} Getpwr Cell Temperature Max Index
     bat_cell_current_delta:
       name: ${prefix} BAT Cell Current Delta
     stat_cycle_count:
@@ -287,6 +321,12 @@ binary_sensor:
     battery: ${battery}
     battery_online:
       name: ${prefix} Online
+    equalizing:
+      name: ${prefix} Equalizing
+    charging_allowed:
+      name: ${prefix} Charging Allowed
+    discharging_allowed:
+      name: ${prefix} Discharging Allowed
 text_sensor:
   - platform: pylontech
     pylontech_id: ${pylontech_id}
@@ -345,6 +385,8 @@ text_sensor:
       name: ${prefix} Battery Temperature State
     mos_state:
       name: ${prefix} MOS State
+    system_alarm_state:
+      name: ${prefix} System Alarm State
     cell_voltage_states:
       - name: ${prefix} Cell Voltage State 01
       - name: ${prefix} Cell Voltage State 02

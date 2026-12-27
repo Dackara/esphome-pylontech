@@ -53,8 +53,13 @@ struct PylontechPowerLine {
   int temperature_high_mc{0};
   int voltage_low_mv{0};
   int voltage_high_mv{0};
+  int temperature_low_index{0};
+  int temperature_high_index{0};
+  int voltage_low_index{0};
+  int voltage_high_index{0};
   int soc_percent{0};
   int mos_temperature_mc{0};
+  bool has_extrema_indices{false};
   bool has_mos_temperature{false};
   std::string base_state;
   std::string voltage_state;
@@ -63,12 +68,14 @@ struct PylontechPowerLine {
   std::string battery_voltage_state;
   std::string battery_temperature_state;
   std::string mos_state;
+  std::string system_alarm_state;
 };
 
 class PylontechBattery : public Component {
  public:
   explicit PylontechBattery(uint8_t address) : address_(address) {}
 
+  void setup() override;
   void dump_config() override;
   uint8_t address() const { return this->address_; }
   void set_publish_only_changes(bool enable) { this->publish_only_changes_ = enable; }
@@ -81,6 +88,7 @@ class PylontechBattery : public Component {
   void publish_current(float current) const;
   void publish_temperature(float temperature) const;
   void publish_soc(float soc) const;
+  void publish_power(float power) const;
   void publish_total_coulomb(float total_coulomb) const;
   void publish_max_voltage(float max_voltage) const;
   void publish_charge_times(float charge_times) const;
@@ -112,6 +120,7 @@ class PylontechBattery : public Component {
   void publish_release_date(const std::string &value) const;
   void publish_barcode(const std::string &value) const;
   void publish_specification(const std::string &value) const;
+  void publish_battery_capacity(float capacity) const;
   void publish_epon_port_rate(const std::string &value) const;
   void publish_console_port_rate(const std::string &value) const;
   void publish_info_response(const std::string &value) const;
@@ -125,11 +134,15 @@ class PylontechBattery : public Component {
   void publish_getpwr_cell_voltage_delta(float value) const;
   void publish_getpwr_cell_extrema(float minimum, uint8_t minimum_cell, float maximum,
                                    uint8_t maximum_cell) const;
+  void publish_getpwr_cell_temperature_extrema(float minimum, uint8_t minimum_cell, float maximum,
+                                               uint8_t maximum_cell) const;
+  void publish_equalizing(bool equalizing) const;
   void update_time_estimates() const;
   void publish_bat_cell_current_delta(float value) const;
   void publish_stat_cycle_count(float value) const;
   void publish_stat_coulomb(float value) const;
   void publish_stat_field(uint8_t field, float value) const;
+  void publish_cell_voltage(uint8_t cell, int voltage_mv) const;
   void publish_cell_detail(uint8_t cell, int voltage_mv, int temperature_mc, const std::string &voltage_state,
                            const std::string &temperature_state) const;
   void publish_bat_cell_detail(uint8_t cell, int voltage_mv, int current_ma, int temperature_mc, int soc_percent,
@@ -148,9 +161,14 @@ class PylontechBattery : public Component {
   void set_temperature_sensor(sensor::Sensor *sensor) { this->temperature_sensor_ = sensor; }
   void set_temperature_low_sensor(sensor::Sensor *sensor) { this->temperature_low_sensor_ = sensor; }
   void set_temperature_high_sensor(sensor::Sensor *sensor) { this->temperature_high_sensor_ = sensor; }
+  void set_temperature_low_index_sensor(sensor::Sensor *sensor) { this->temperature_low_index_sensor_ = sensor; }
+  void set_temperature_high_index_sensor(sensor::Sensor *sensor) { this->temperature_high_index_sensor_ = sensor; }
   void set_cell_voltage_low_sensor(sensor::Sensor *sensor) { this->cell_voltage_low_sensor_ = sensor; }
   void set_cell_voltage_high_sensor(sensor::Sensor *sensor) { this->cell_voltage_high_sensor_ = sensor; }
+  void set_cell_voltage_low_index_sensor(sensor::Sensor *sensor) { this->cell_voltage_low_index_sensor_ = sensor; }
+  void set_cell_voltage_high_index_sensor(sensor::Sensor *sensor) { this->cell_voltage_high_index_sensor_ = sensor; }
   void set_soc_sensor(sensor::Sensor *sensor) { this->soc_sensor_ = sensor; }
+  void set_battery_capacity_sensor(sensor::Sensor *sensor) { this->battery_capacity_sensor_ = sensor; }
   void set_total_coulomb_sensor(sensor::Sensor *sensor) { this->total_coulomb_sensor_ = sensor; }
   void set_max_voltage_sensor(sensor::Sensor *sensor) { this->max_voltage_sensor_ = sensor; }
   void set_charge_times_sensor(sensor::Sensor *sensor) { this->charge_times_sensor_ = sensor; }
@@ -178,7 +196,21 @@ class PylontechBattery : public Component {
   void set_getpwr_cell_voltage_max_index_sensor(sensor::Sensor *sensor) {
     this->getpwr_cell_voltage_max_index_sensor_ = sensor;
   }
+  void set_getpwr_cell_temperature_min_sensor(sensor::Sensor *sensor) {
+    this->getpwr_cell_temperature_min_sensor_ = sensor;
+  }
+  void set_getpwr_cell_temperature_max_sensor(sensor::Sensor *sensor) {
+    this->getpwr_cell_temperature_max_sensor_ = sensor;
+  }
+  void set_getpwr_cell_temperature_min_index_sensor(sensor::Sensor *sensor) {
+    this->getpwr_cell_temperature_min_index_sensor_ = sensor;
+  }
+  void set_getpwr_cell_temperature_max_index_sensor(sensor::Sensor *sensor) {
+    this->getpwr_cell_temperature_max_index_sensor_ = sensor;
+  }
   void set_power_sensor(sensor::Sensor *sensor) { this->power_sensor_ = sensor; }
+  void set_charging_power_sensor(sensor::Sensor *sensor) { this->charging_power_sensor_ = sensor; }
+  void set_discharging_power_sensor(sensor::Sensor *sensor) { this->discharging_power_sensor_ = sensor; }
   void set_missing_capacity_sensor(sensor::Sensor *sensor) { this->missing_capacity_sensor_ = sensor; }
   void set_remaining_energy_sensor(sensor::Sensor *sensor) { this->remaining_energy_sensor_ = sensor; }
   void set_missing_energy_sensor(sensor::Sensor *sensor) { this->missing_energy_sensor_ = sensor; }
@@ -187,6 +219,19 @@ class PylontechBattery : public Component {
   void set_bat_cell_current_delta_sensor(sensor::Sensor *sensor) { this->bat_cell_current_delta_sensor_ = sensor; }
   void set_stat_cycle_count_sensor(sensor::Sensor *sensor) { this->stat_cycle_count_sensor_ = sensor; }
   void set_stat_coulomb_sensor(sensor::Sensor *sensor) { this->stat_coulomb_sensor_ = sensor; }
+  void set_errors_bitmask_sensor(sensor::Sensor *sensor) { this->errors_bitmask_sensor_ = sensor; }
+  void set_cell_ovp_sensor(sensor::Sensor *sensor, float configured_value) {
+    this->cell_ovp_sensor_ = sensor;
+    this->configured_cell_ovp_ = configured_value;
+  }
+  void set_cell_uvp_sensor(sensor::Sensor *sensor, float configured_value) {
+    this->cell_uvp_sensor_ = sensor;
+    this->configured_cell_uvp_ = configured_value;
+  }
+  void set_balance_trigger_voltage_sensor(sensor::Sensor *sensor, float configured_value) {
+    this->balance_trigger_voltage_sensor_ = sensor;
+    this->configured_balance_trigger_voltage_ = configured_value;
+  }
   void set_stat_field_sensor(uint8_t field, sensor::Sensor *sensor) {
     if (field < PYLONTECH_STAT_FIELD_COUNT)
       this->stat_field_sensors_[field] = sensor;
@@ -214,6 +259,15 @@ class PylontechBattery : public Component {
   void set_soh_cell_count_sensor(uint8_t cell, sensor::Sensor *sensor) {
     if (cell >= 1 && cell <= PYLONTECH_MAX_CELLS)
       this->soh_cell_count_sensors_[cell - 1] = sensor;
+  }
+  void set_equalizing_binary_sensor(binary_sensor::BinarySensor *sensor) {
+    this->equalizing_binary_sensor_ = sensor;
+  }
+  void set_charging_allowed_binary_sensor(binary_sensor::BinarySensor *sensor) {
+    this->charging_allowed_binary_sensor_ = sensor;
+  }
+  void set_discharging_allowed_binary_sensor(binary_sensor::BinarySensor *sensor) {
+    this->discharging_allowed_binary_sensor_ = sensor;
   }
 
   void set_base_state_text_sensor(text_sensor::TextSensor *sensor) { this->base_state_text_sensor_ = sensor; }
@@ -252,6 +306,9 @@ class PylontechBattery : public Component {
     this->battery_temperature_state_text_sensor_ = sensor;
   }
   void set_mos_state_text_sensor(text_sensor::TextSensor *sensor) { this->mos_state_text_sensor_ = sensor; }
+  void set_system_alarm_state_text_sensor(text_sensor::TextSensor *sensor) {
+    this->system_alarm_state_text_sensor_ = sensor;
+  }
   void set_cell_voltage_state_text_sensor(uint8_t cell, text_sensor::TextSensor *sensor) {
     if (cell >= 1 && cell <= PYLONTECH_MAX_CELLS)
       this->cell_voltage_state_text_sensors_[cell - 1] = sensor;
@@ -271,6 +328,7 @@ class PylontechBattery : public Component {
 
  protected:
   void publish_sensor_if_changed(sensor::Sensor *sensor, float value) const;
+  void publish_operating_permissions_(const PylontechPowerLine &line) const;
 
   uint8_t address_;
   bool publish_only_changes_{false};
@@ -282,8 +340,12 @@ class PylontechBattery : public Component {
   sensor::Sensor *temperature_sensor_{nullptr};
   sensor::Sensor *temperature_low_sensor_{nullptr};
   sensor::Sensor *temperature_high_sensor_{nullptr};
+  sensor::Sensor *temperature_low_index_sensor_{nullptr};
+  sensor::Sensor *temperature_high_index_sensor_{nullptr};
   sensor::Sensor *cell_voltage_low_sensor_{nullptr};
   sensor::Sensor *cell_voltage_high_sensor_{nullptr};
+  sensor::Sensor *cell_voltage_low_index_sensor_{nullptr};
+  sensor::Sensor *cell_voltage_high_index_sensor_{nullptr};
   sensor::Sensor *soc_sensor_{nullptr};
   sensor::Sensor *total_coulomb_sensor_{nullptr};
   sensor::Sensor *max_voltage_sensor_{nullptr};
@@ -306,7 +368,14 @@ class PylontechBattery : public Component {
   sensor::Sensor *getpwr_cell_voltage_max_sensor_{nullptr};
   sensor::Sensor *getpwr_cell_voltage_min_index_sensor_{nullptr};
   sensor::Sensor *getpwr_cell_voltage_max_index_sensor_{nullptr};
+  sensor::Sensor *getpwr_cell_temperature_min_sensor_{nullptr};
+  sensor::Sensor *getpwr_cell_temperature_max_sensor_{nullptr};
+  sensor::Sensor *getpwr_cell_temperature_min_index_sensor_{nullptr};
+  sensor::Sensor *getpwr_cell_temperature_max_index_sensor_{nullptr};
   sensor::Sensor *power_sensor_{nullptr};
+  sensor::Sensor *charging_power_sensor_{nullptr};
+  sensor::Sensor *discharging_power_sensor_{nullptr};
+  sensor::Sensor *battery_capacity_sensor_{nullptr};
   sensor::Sensor *missing_capacity_sensor_{nullptr};
   sensor::Sensor *remaining_energy_sensor_{nullptr};
   sensor::Sensor *missing_energy_sensor_{nullptr};
@@ -315,6 +384,10 @@ class PylontechBattery : public Component {
   sensor::Sensor *bat_cell_current_delta_sensor_{nullptr};
   sensor::Sensor *stat_cycle_count_sensor_{nullptr};
   sensor::Sensor *stat_coulomb_sensor_{nullptr};
+  sensor::Sensor *errors_bitmask_sensor_{nullptr};
+  sensor::Sensor *cell_ovp_sensor_{nullptr};
+  sensor::Sensor *cell_uvp_sensor_{nullptr};
+  sensor::Sensor *balance_trigger_voltage_sensor_{nullptr};
   sensor::Sensor *stat_field_sensors_[PYLONTECH_STAT_FIELD_COUNT]{};
   sensor::Sensor *cell_voltage_sensors_[PYLONTECH_MAX_CELLS]{};
   sensor::Sensor *cell_temperature_sensors_[PYLONTECH_MAX_CELLS]{};
@@ -327,6 +400,13 @@ class PylontechBattery : public Component {
   mutable float latest_soc_percent_{NAN};
   mutable float latest_total_coulomb_ah_{NAN};
   mutable float latest_remaining_capacity_ah_{NAN};
+  float configured_cell_ovp_{NAN};
+  float configured_cell_uvp_{NAN};
+  float configured_balance_trigger_voltage_{NAN};
+
+  binary_sensor::BinarySensor *equalizing_binary_sensor_{nullptr};
+  binary_sensor::BinarySensor *charging_allowed_binary_sensor_{nullptr};
+  binary_sensor::BinarySensor *discharging_allowed_binary_sensor_{nullptr};
 
   text_sensor::TextSensor *base_state_text_sensor_{nullptr};
   text_sensor::TextSensor *voltage_state_text_sensor_{nullptr};
@@ -360,6 +440,7 @@ class PylontechBattery : public Component {
   text_sensor::TextSensor *battery_voltage_state_text_sensor_{nullptr};
   text_sensor::TextSensor *battery_temperature_state_text_sensor_{nullptr};
   text_sensor::TextSensor *mos_state_text_sensor_{nullptr};
+  text_sensor::TextSensor *system_alarm_state_text_sensor_{nullptr};
   text_sensor::TextSensor *cell_voltage_state_text_sensors_[PYLONTECH_MAX_CELLS]{};
   text_sensor::TextSensor *cell_temperature_state_text_sensors_[PYLONTECH_MAX_CELLS]{};
   text_sensor::TextSensor *bat_cell_balance_state_text_sensors_[PYLONTECH_MAX_CELLS]{};
@@ -591,7 +672,7 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   void publish_getpwr_tail_(int tail_1_value, int tail_2_value);
   void publish_getpwr_cell_voltage_delta_(float value);
   void publish_bat_cell_current_delta_(float value);
-  void publish_getpwr_cell_detail_(uint8_t cell, int voltage_mv, int temperature_mc,
+  void publish_getpwr_cell_detail_(uint8_t cell, int voltage_mv, int temperature_mc, bool has_temperature,
                                    const std::string &voltage_state, const std::string &temperature_state);
   void publish_bat_cell_detail_(uint8_t cell, int voltage_mv, int current_ma, int temperature_mc, int soc_percent,
                                 int coulomb_mah, const std::string &voltage_state,
@@ -736,6 +817,11 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   uint8_t active_getpwr_cell_voltage_count_{0};
   uint8_t active_getpwr_cell_voltage_min_index_{0};
   uint8_t active_getpwr_cell_voltage_max_index_{0};
+  int active_getpwr_cell_temperature_min_mc_{0};
+  int active_getpwr_cell_temperature_max_mc_{0};
+  uint8_t active_getpwr_cell_temperature_count_{0};
+  uint8_t active_getpwr_cell_temperature_min_index_{0};
+  uint8_t active_getpwr_cell_temperature_max_index_{0};
   bool system_getpwr_extrema_valid_{false};
   int system_getpwr_cell_voltage_min_mv_{0};
   int system_getpwr_cell_voltage_max_mv_{0};
@@ -771,6 +857,8 @@ class PylontechComponent : public PollingComponent, public uart::UARTDevice {
   int active_bat_cell_current_min_ma_{0};
   int active_bat_cell_current_max_ma_{0};
   uint8_t active_bat_cell_current_count_{0};
+  bool active_bat_equalizing_{false};
+  bool active_bat_balance_state_seen_{false};
   PylontechBuffer info_response_buffer_;
   PylontechBuffer info_full_response_buffer_;
   bool info_response_truncated_{false};

@@ -54,6 +54,14 @@ struct Module {
     battery.set_cell_voltage_high_index_sensor(&vmax);
     battery.set_temperature_low_index_sensor(&tmin);
     battery.set_temperature_high_index_sensor(&tmax);
+    battery.set_cell_voltage_low_sensor(&vlow);
+    battery.set_cell_voltage_high_sensor(&vhigh);
+    battery.set_temperature_low_sensor(&tlow);
+    battery.set_temperature_high_sensor(&thigh);
+    for (uint8_t cell = 1; cell <= PYLONTECH_MAX_CELLS; ++cell) {
+      battery.set_cell_voltage_sensor(cell, &bat_voltage[cell - 1]);
+      battery.set_cell_temperature_sensor(cell, &bat_temperature[cell - 1]);
+    }
     battery.set_getpwr_cell_voltage_min_index_sensor(&getpwr_vmin);
     battery.set_getpwr_cell_temperature_min_index_sensor(&getpwr_tmin);
     battery.set_cell_ovp_sensor(&ovp, 3.65f);
@@ -67,7 +75,8 @@ struct Module {
   binary_sensor::BinarySensor online, charge, discharge, equalizing;
   sensor::Sensor voltage, soc, charging_power, discharging_power, errors, capacity, charge_limit, discharge_limit;
   sensor::Sensor remaining, total_coulomb, vmin, vmax, tmin, tmax, getpwr_vmin, getpwr_tmin, ovp, uvp, trigger;
-  sensor::Sensor cycles, soh;
+  sensor::Sensor cycles, soh, vlow, vhigh, tlow, thigh;
+  sensor::Sensor bat_voltage[PYLONTECH_MAX_CELLS], bat_temperature[PYLONTECH_MAX_CELLS];
 };
 
 constexpr auto COMPLETE = "Command completed successfully";
@@ -118,7 +127,7 @@ void test_presence_and_info() {
   console.pwr();
   console.dispatch_line_(INDEXED);
   console.dispatch_line_(COMPLETE);
-  assert(one.online.state && one.voltage.state > 49 && one.vmin.state == 0 && one.tmax.state == 0);
+  assert(one.online.state && one.voltage.state > 49 && one.vmin.state == 1 && one.tmax.state == 1);
   assert(std::isnan(one.charge_limit.state) && console.refresh_queued());
   assert(one.errors.state == 0 && !one.equalizing.has_state());
   console.pwr();
@@ -147,7 +156,7 @@ void test_index_fallback_and_balance() {
   console.pwr();
   console.dispatch_line_("1 49423 0 21600 19300 - 19700 0 3294 0 3295 - Idle Normal Normal Normal 60%");
   console.dispatch_line_(COMPLETE);
-  assert(one.vmin.state == 0 && one.vmax.state == 4 && one.tmin.state == 4 && one.tmax.state == 0);
+  assert(one.vmin.state == 1 && one.vmax.state == 4 && one.tmin.state == 4 && one.tmax.state == 1);
   console.bat(1);
   console.dispatch_line_("0 3318 0 20000 Idle Normal Normal Normal 60% 1000 mAh -");
   console.dispatch_line_(COMPLETE);
@@ -161,10 +170,34 @@ void test_index_fallback_and_balance() {
   console.dispatch_line_("3312#");
   console.dispatch_line_("3319#");
   console.dispatch_line_(COMPLETE);
-  assert(one.getpwr_vmin.state == 2 && std::isnan(one.tmin.state) && one.vmin.state == 0);
+  assert(one.getpwr_vmin.state == 2 && std::isnan(one.tmin.state) && one.vmin.state == 1);
   console.pwr();
   console.dispatch_line_(COMPLETE);
   assert(std::isnan(one.vmin.state) && std::isnan(one.getpwr_vmin.state) && !one.equalizing.has_state());
+}
+
+void test_pwr_index_bounds_and_invalid_tokens() {
+  Console console;
+  Module one(console, 1);
+  console.pwr();
+  console.dispatch_line_("1 49423 0 21600 19300 15 19700 0 3294 0 3295 15 Idle Normal Normal Normal 60%");
+  console.dispatch_line_(COMPLETE);
+  assert(one.vmin.state == 1 && one.vmax.state == 16 && one.tmin.state == 16 && one.tmax.state == 1);
+  console.pwr();
+  console.dispatch_line_("1 49423 0 21600 19300 -1 19700 16 3294 NaN 3295 1mV Idle Normal Normal Normal 60%");
+  console.dispatch_line_(COMPLETE);
+  assert(one.online.state && std::isnan(one.vmin.state) && std::isnan(one.vmax.state) &&
+         std::isnan(one.tmin.state) && std::isnan(one.tmax.state));
+  console.getpwr(1);
+  console.dispatch_line_("49768# -2632# 29300# 43259# Dischg# Normal# Normal# Normal#");
+  console.dispatch_line_("3316# 21000# Normal# Normal#");
+  console.dispatch_line_("3312# 22000# Normal# Normal#");
+  console.dispatch_line_(COMPLETE);
+  assert(one.vmin.state == 2 && one.vmax.state == 1 && one.tmin.state == 1 && one.tmax.state == 2);
+  console.pwr();
+  console.dispatch_line_("1 49423 0 21600 19300 - 19700 0 3294 14 3295 16 Idle Normal Normal Normal 60%");
+  console.dispatch_line_(COMPLETE);
+  assert(one.vmin.state == 15 && one.vmax.state == 1 && one.tmin.state == 1 && one.tmax.state == 1);
 }
 
 void test_alarms_and_slave() {
@@ -309,6 +342,7 @@ void replay_capture(const std::string &path, Console &console) {
 int main(int argc, char **argv) {
   test_presence_and_info();
   test_index_fallback_and_balance();
+  test_pwr_index_bounds_and_invalid_tokens();
   test_alarms_and_slave();
   test_unknown_alarm_keeps_responding_module();
   test_scheduled_cycle();
@@ -325,9 +359,26 @@ int main(int argc, char **argv) {
     assert(one.vmin.state == 1 && one.tmin.state == 11 && one.tmax.state == 6);
     console.pwr();
     replay_capture(captures + "/US5000/B69.26.0.0/pwr.txt", console);
-    assert(one.online.state && one.vmin.state == 0 && one.tmax.state == 0 && one.errors.state == 0);
-    assert(two.online.state && two.vmin.state == 0 && two.vmax.state == 1 && two.tmin.state == 8 && two.tmax.state == 0);
+    assert(one.online.state && one.vmin.state == 1 && one.tmax.state == 1 && one.errors.state == 0);
+    assert(two.online.state && two.vmin.state == 1 && two.vmax.state == 2 && two.tmin.state == 9 && two.tmax.state == 1);
     assert(!three.online.state && std::isnan(three.errors.state));
+    console.bat(1);
+    replay_capture(captures + "/US5000/B69.26.0.0/bat-1.txt", console);
+    console.bat(2);
+    replay_capture(captures + "/US5000/B69.26.0.0/bat-2.txt", console);
+    for (const auto *module : {&one, &two}) {
+      assert(module->vmin.state == 1 && module->vmax.state == 2 &&
+             module->tmin.state == 9 && module->tmax.state == 1);
+      const auto vmin = static_cast<unsigned>(module->vmin.state);
+      const auto vmax = static_cast<unsigned>(module->vmax.state);
+      const auto tmin = static_cast<unsigned>(module->tmin.state);
+      const auto tmax = static_cast<unsigned>(module->tmax.state);
+      assert(std::fabs(module->bat_voltage[vmin - 1].state - module->vlow.state) < 0.0001f);
+      assert(std::fabs(module->bat_voltage[vmax - 1].state - module->vhigh.state) < 0.0001f);
+      assert(std::fabs(module->bat_temperature[tmin - 1].state - module->tlow.state) < 0.0001f);
+      assert(std::fabs(module->bat_temperature[tmax - 1].state - module->thigh.state) < 0.0001f);
+      assert(module->bat_voltage[14].has_state() && !module->bat_voltage[15].has_state());
+    }
     std::cout << "US2000C and US5000 captures passed\n";
   }
   std::cout << "Pylontech console regression tests passed\n";

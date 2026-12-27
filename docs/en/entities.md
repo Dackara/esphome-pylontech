@@ -90,12 +90,12 @@ All sensors in this section require `battery: <address>`.
 | `temperature` | °C | Main pack temperature from PWR. |
 | `temperature_low` | °C | Lowest pack temperature reported by PWR. |
 | `temperature_high` | °C | Highest pack temperature reported by PWR. |
-| `temperature_low_index` | index/count | Coldest source: PWR `Tlow.Id` when available, otherwise the GETPWR cell-row index. |
-| `temperature_high_index` | index/count | Hottest source: PWR `Thigh.Id` when available, otherwise the GETPWR cell-row index. |
+| `temperature_low_index` | index/count | Coldest source: PWR `Tlow.Id` converted to a 1-based cell-row index when available, otherwise the GETPWR cell-row index. |
+| `temperature_high_index` | index/count | Hottest source: PWR `Thigh.Id` converted to a 1-based cell-row index when available, otherwise the GETPWR cell-row index. |
 | `cell_voltage_low` | V | Lowest cell voltage reported by PWR. |
 | `cell_voltage_high` | V | Highest cell voltage reported by PWR. |
-| `cell_voltage_low_index` | index/count | Lowest-cell identifier from PWR `Vlow.Id`, with GETPWR fallback. |
-| `cell_voltage_high_index` | index/count | Highest-cell identifier from PWR `Vhigh.Id`, with GETPWR fallback. |
+| `cell_voltage_low_index` | index/count | Lowest-cell identifier from PWR `Vlow.Id`, converted to 1-based, with GETPWR fallback. |
+| `cell_voltage_high_index` | index/count | Highest-cell identifier from PWR `Vhigh.Id`, converted to 1-based, with GETPWR fallback. |
 | `soc` | % | Pack state of charge. |
 | `battery_capacity` | Ah | Nominal module capacity parsed from the `Specification` field returned by INFO, for example `48V/50AH` or `48V/100AH`. Requires `enable_info: true`. |
 | `coulomb` | % | Compatibility alias for `soc`; do not declare both. |

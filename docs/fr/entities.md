@@ -90,12 +90,12 @@ Tous les capteurs de cette section nécessitent `battery: <adresse>`.
 | `temperature` | °C | Température principale du pack issue de PWR. |
 | `temperature_low` | °C | Température pack la plus basse indiquée par PWR. |
 | `temperature_high` | °C | Température pack la plus haute indiquée par PWR. |
-| `temperature_low_index` | index/count | Source la plus froide : `Tlow.Id` de PWR si disponible, sinon index de ligne cellule GETPWR. |
-| `temperature_high_index` | index/count | Source la plus chaude : `Thigh.Id` de PWR si disponible, sinon index de ligne cellule GETPWR. |
+| `temperature_low_index` | index/count | Source la plus froide : `Tlow.Id` de PWR converti en index de ligne cellule à partir de 1 si disponible, sinon index de ligne cellule GETPWR. |
+| `temperature_high_index` | index/count | Source la plus chaude : `Thigh.Id` de PWR converti en index de ligne cellule à partir de 1 si disponible, sinon index de ligne cellule GETPWR. |
 | `cell_voltage_low` | V | Tension cellule la plus basse indiquée par PWR. |
 | `cell_voltage_high` | V | Tension cellule la plus haute indiquée par PWR. |
-| `cell_voltage_low_index` | index/count | Identifiant de la cellule la plus basse issu de `Vlow.Id` de PWR, avec repli GETPWR. |
-| `cell_voltage_high_index` | index/count | Identifiant de la cellule la plus haute issu de `Vhigh.Id` de PWR, avec repli GETPWR. |
+| `cell_voltage_low_index` | index/count | Identifiant de la cellule la plus basse issu de `Vlow.Id` de PWR, converti en index à partir de 1, avec repli GETPWR. |
+| `cell_voltage_high_index` | index/count | Identifiant de la cellule la plus haute issu de `Vhigh.Id` de PWR, converti en index à partir de 1, avec repli GETPWR. |
 | `soc` | % | État de charge du pack. |
 | `battery_capacity` | Ah | Capacité nominale du module extraite du champ `Specification` renvoyé par INFO, par exemple `48V/50AH` ou `48V/100AH`. Nécessite `enable_info: true`. |
 | `coulomb` | % | Alias de compatibilité de `soc` ; ne pas déclarer les deux. |

@@ -2542,8 +2542,12 @@ bool PylontechComponent::parse_master_power_line_(const std::string &line, Pylon
                            &out->voltage_low_index, &out->voltage_high_index};
     for (size_t i = 0; i < 4; ++i) {
       int index;
-      if (read_console_int(indices[i], index) && index >= 0 && index <= PYLONTECH_MAX_CELLS)
-        *destinations[i] = index;
+      // Indexed PWR uses zero-based cell rows (verified against US5000 BAT).
+      // Match the existing one-based BAT, SOH and GETPWR entity convention.
+      // Reject placeholders, non-integer tokens and out-of-range row IDs.
+      if (std::strspn(indices[i], "0123456789") == std::strlen(indices[i]) &&
+          read_console_int(indices[i], index) && index >= 0 && index < PYLONTECH_MAX_CELLS)
+        *destinations[i] = index + 1;
     }
   } else {
     *out = PylontechPowerLine{};

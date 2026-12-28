@@ -1413,7 +1413,6 @@ void PylontechBattery::publish_soh_cell_detail(uint8_t cell, int voltage_mv, int
 
 void PylontechComponent::setup() {
   ESP_LOGCONFIG(TAG, "Setting up Pylontech component...");
-  this->check_uart_settings(115200, 1, uart::UART_CONFIG_PARITY_NONE, 8);
   this->reserve_aggressive_buffers_();
   this->info_response_buffer_.reserve(160);
   uint16_t flushed = 0;

@@ -52,6 +52,8 @@ INFO has its own long interval. STAT, BAT and SOH share `slow_interval`. Enable 
 
 `enable_login_debug_recovery` is intended for consoles or firmwares that stop accepting some fast commands until `login debug` is sent. The component counts fast-command failures, waits for `login_debug_failure_threshold`, and then queues the recovery command if the cooldown defined by `login_debug_recovery_interval` has elapsed.
 
+The configured UART must use 115200 baud, 8 data bits, no parity and 1 stop bit (115200 8N1). ESPHome now rejects mismatches during configuration validation, before compiling. The temporary 1200-baud US2000B sequence does not change this YAML requirement.
+
 `enable_us2000b_initialization` performs a model-specific startup sequence: the UART is temporarily switched to 1200 baud, an initialization frame is sent, then normal 115200-baud operation and `login debug` are restored. Do not enable it on other models simply as a precaution.
 
 ## Memory mode

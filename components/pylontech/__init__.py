@@ -111,6 +111,13 @@ CONFIG_SCHEMA = (
 )
 
 
+# Validate the normal UART configuration at YAML validation time. The optional
+# US2000B startup sequence temporarily changes the baud rate only at runtime.
+FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
+    "pylontech", baud_rate=115200, data_bits=8, parity="NONE", stop_bits=1
+)
+
+
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID], MEMORY_MODES[config[CONF_MEMORY_MODE]])
     await cg.register_component(var, config)

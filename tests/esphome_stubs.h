@@ -107,7 +107,6 @@ class UARTDevice {
   size_t available() const { return 0; }
   bool read_byte(uint8_t *) { return false; }
   int read() { return -1; }
-  void check_uart_settings(int, int, int, int) {}
 };
 }
 namespace button {
